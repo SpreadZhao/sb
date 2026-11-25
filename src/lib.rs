@@ -19,9 +19,7 @@ fn events(source: &str) -> Parser<'_> {
             | Options::ENABLE_GFM
             | Options::ENABLE_TASKLISTS
             | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_FOOTNOTES
-            | Options::ENABLE_SUPERSCRIPT
-            | Options::ENABLE_SUBSCRIPT,
+            | Options::ENABLE_FOOTNOTES,
     )
 }
 
