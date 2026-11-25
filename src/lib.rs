@@ -69,9 +69,9 @@ fn git_path(path: &Path) -> bool {
         .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
 }
 
-/// Resolve a public file under a canonical repository root. Locked git-annex
+/// Resolve a public file or directory under a canonical repository root. Locked git-annex
 /// files resolve into .git/annex/objects; only their public aliases are served.
-pub fn content_file(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+pub fn content_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let missing = || io::Error::from(io::ErrorKind::NotFound);
     if git_path(relative)
         || relative
@@ -82,10 +82,19 @@ pub fn content_file(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     }
     let file = root.join(relative).canonicalize()?;
     let inside = file.strip_prefix(root).map_err(|_| missing())?;
-    if (git_path(inside) && !inside.starts_with(".git/annex/objects")) || !file.is_file() {
+    if git_path(inside) && !(inside.starts_with(".git/annex/objects") && file.is_file()) {
         return Err(missing());
     }
     Ok(file)
+}
+
+pub fn content_file(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let file = content_path(root, relative)?;
+    if file.is_file() {
+        Ok(file)
+    } else {
+        Err(io::ErrorKind::NotFound.into())
+    }
 }
 
 /// Keys and sources are browser URL paths. The snapshot only contains links
