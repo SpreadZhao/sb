@@ -85,3 +85,19 @@ $\unknownMacro$ after
     assert!(note.html.contains("\\unknownMacro"));
     assert!(note.html.contains(" after"));
 }
+
+#[test]
+fn native_extensions_render_in_prose_and_leave_query_blocks_literal() {
+    let body = render("> [!TIP]\n> 用法\n\n- [x] ~~旧~~ ~2~ ^2^ [^1]\n\n[^1]: 注释\n\n```tasks\n- [ ] ~~原文~~\n```").html;
+    for fragment in [
+        "markdown-alert-tip",
+        "type=\"checkbox\"",
+        "<del>旧</del>",
+        "<sub>2</sub>",
+        "<sup>2</sup>",
+        "footnote-definition",
+        "<code class=\"language-tasks\">- [ ] ~~原文~~",
+    ] {
+        assert!(body.contains(fragment), "missing {fragment}: {body}");
+    }
+}
