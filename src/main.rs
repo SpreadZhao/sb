@@ -150,7 +150,7 @@ async fn read_file(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "Usage: secondbrain serve <repository> [path]";
+    let usage = "Usage: sb serve <repository> [path]";
     if args.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!("{usage}");
         return Ok(());

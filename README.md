@@ -1,10 +1,10 @@
 # secondbrain
 
-本地 CommonMark 笔记阅读器。用稳定版 Rust 构建，在笔记仓库之外运行。
+本地 CommonMark 笔记阅读器。使用稳定版 Rust，在笔记仓库之外运行。克隆本仓库后，运行以下命令安装并打开一篇笔记。
 
 ```sh
-cargo build --release --locked
-./target/release/secondbrain serve /path/to/notes '实验/媒体.md'
+cargo install --path . --locked
+sb serve /path/to/notes '实验/媒体.md'
 ```
 
 第一个参数是笔记仓库，第二个路径相对于仓库根目录。指定笔记或目录时会打开系统浏览器。只传仓库时会打印本机地址，打开它即可从根目录逐级浏览。目录按请求列出文件和子目录，点击 Markdown 文件即可阅读。默认使用系统分配的端口，也可以用环境变量 `SECONDBRAIN_PORT` 指定端口。按 Ctrl-C 退出。
@@ -18,3 +18,5 @@ cargo build --release --locked
 正文支持 GFM 提示块（NOTE、TIP、IMPORTANT、WARNING、CAUTION）、只读复选框、删除线和脚注。上下标可使用公式（如 `$m^2$`）或 HTML（如 `H<sub>2</sub>O`）。独立的 `~2~` 会按删除线渲染。
 
 在笔记仓库的 `.sb/css/` 中放入样式表，即可为笔记页和目录页设置默认缩放及图片尺寸。阅读器按文件名顺序加载目录直属的所有 CSS 文件。刷新时会重新发现文件。目录缺失或为空时使用浏览器默认样式。
+
+后续工作与验收方法见 [开发交接](HANDOFF.md)。本项目使用 [MIT 许可证](LICENSE)。

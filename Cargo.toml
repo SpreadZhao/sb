@@ -2,6 +2,12 @@
 name = "secondbrain"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/SpreadZhao/sb"
+
+[[bin]]
+name = "sb"
+path = "src/main.rs"
 
 [dependencies]
 axum = "0.8"
