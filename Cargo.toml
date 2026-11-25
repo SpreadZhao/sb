@@ -1,0 +1,16 @@
+[package]
+name = "secondbrain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+mime_guess = "2"
+open = "5"
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+url = "2"
+walkdir = "2"

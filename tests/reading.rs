@@ -1,0 +1,48 @@
+use secondbrain::{Backlinks, render};
+use std::{
+    fs,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use url::Url;
+
+#[test]
+fn metadata_is_ordered_raw_text_and_html_is_kept() {
+    let source = "---\nx: 1\n---\n\n文字\n\n---\nx: [2, 3]\n---\n\n<video controls></video>";
+    let note = render(source);
+    assert_eq!(note.metadata, ["x: 1\n", "x: [2, 3]\n"]);
+    assert!(note.html.contains("<p>文字</p>"));
+    assert!(note.html.contains("<video controls></video>"));
+    assert!(!note.html.contains("x:"));
+}
+
+#[test]
+fn backlinks_use_browser_urls_and_only_real_markdown_links() {
+    let root = std::env::temp_dir().join(format!(
+        "secondbrain-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("notes")).unwrap();
+    fs::write(root.join("a b.md"), "# Target").unwrap();
+    fs::write(
+        root.join("notes/source.md"),
+        "[relative](../a%20b.md#p) [root](/a%20b.md) [missing](/gone.md)",
+    )
+    .unwrap();
+    fs::write(
+        root.join("other.md"),
+        "`[example](a%20b.md)` [external](https://example.org/a%20b.md)",
+    )
+    .unwrap();
+    let site = Url::parse("http://localhost:12345/").unwrap();
+    let index = Backlinks::scan(&root, &site).unwrap();
+    assert_eq!(
+        index.sources("/a%20b.md").collect::<Vec<_>>(),
+        ["/notes/source.md"]
+    );
+    assert_eq!(index.sources("/gone.md").count(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
