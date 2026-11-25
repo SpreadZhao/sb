@@ -1,5 +1,7 @@
 //! CommonMark notes and the in-memory reverse link index.
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use math_core::{LatexToMathML, MathDisplay};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -9,7 +11,10 @@ use url::Url;
 use walkdir::WalkDir;
 
 fn events(source: &str) -> Parser<'_> {
-    Parser::new_ext(source, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+    Parser::new_ext(
+        source,
+        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS | Options::ENABLE_TABLES | Options::ENABLE_MATH,
+    )
 }
 
 pub struct RenderedNote {
@@ -18,18 +23,62 @@ pub struct RenderedNote {
     pub metadata: Vec<String>,
 }
 
+fn block_text<'a>(events: &mut impl Iterator<Item = Event<'a>>, end: TagEnd) -> String {
+    let mut text = String::new();
+    for event in events {
+        match event {
+            Event::End(tag) if tag == end => break,
+            Event::Text(part) => text.push_str(&part),
+            _ => {}
+        }
+    }
+    text
+}
+
+fn mermaid(source: &str) -> String {
+    match mermaid_rs_renderer::render(source) {
+        Ok(svg) => {
+            // Each SVG has its own document so marker IDs in different diagrams cannot collide.
+            let data = STANDARD.encode(svg);
+            maud::html! { img alt="Mermaid" src=(format!("data:image/svg+xml;base64,{data}")); }
+        }
+        Err(_) => maud::html! { pre { code class="language-mermaid" { (source) } } },
+    }
+    .into_string()
+}
+
 pub fn render(source: &str) -> RenderedNote {
     let mut metadata = Vec::new();
-    let mut block = None;
-    let stream = events(source).inspect(|event| match event {
-        Event::Start(Tag::MetadataBlock(_)) => block = Some(String::new()),
-        Event::Text(text) => {
-            if let Some(raw) = &mut block {
-                raw.push_str(text);
-            }
+    let converter = LatexToMathML::default();
+    let mut input = events(source);
+    let stream = std::iter::from_fn(|| {
+        loop {
+            let event = input.next()?;
+            let output = match event {
+                Event::Start(Tag::MetadataBlock(kind)) => {
+                    metadata.push(block_text(&mut input, TagEnd::MetadataBlock(kind)));
+                    continue;
+                }
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
+                    if lang.split_whitespace().next() == Some("mermaid") =>
+                {
+                    Event::Html(mermaid(&block_text(&mut input, TagEnd::CodeBlock)).into())
+                }
+                Event::InlineMath(ref tex) | Event::DisplayMath(ref tex) => {
+                    let display = if matches!(event, Event::InlineMath(_)) {
+                        MathDisplay::Inline
+                    } else {
+                        MathDisplay::Block
+                    };
+                    match converter.convert_with_local_state(tex, display) {
+                        Ok(result) => Event::Html(result.mathml.into()),
+                        Err(_) => event,
+                    }
+                }
+                other => other,
+            };
+            return Some(output);
         }
-        Event::End(TagEnd::MetadataBlock(_)) => metadata.extend(block.take()),
-        _ => {}
     });
     let mut html = String::new();
     html::push_html(&mut html, stream);

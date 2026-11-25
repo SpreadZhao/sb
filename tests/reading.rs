@@ -46,3 +46,42 @@ fn backlinks_use_browser_urls_and_only_real_markdown_links() {
     assert_eq!(index.sources("/gone.md").count(), 0);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn render_tables_equations_and_only_mermaid_fences() {
+    let note = render(
+        r#"| equation |
+| --- |
+| $a^2$ |
+
+$$
+\frac{a}{b}
+$$
+
+`$literal$`
+
+```mermaid
+flowchart LR
+A --> B
+```
+
+```text
+flowchart LR
+A --> B
+```
+
+$\unknownMacro$ after
+"#,
+    );
+    assert!(note.html.contains("<table>"));
+    assert!(note.html.contains("<msup>"));
+    assert!(note.html.contains("<mfrac>"));
+    assert!(note.html.contains("<code>$literal$</code>"));
+    assert_eq!(note.html.matches("data:image/svg+xml;base64,").count(), 1);
+    assert!(
+        note.html
+            .contains("<code class=\"language-text\">flowchart")
+    );
+    assert!(note.html.contains("\\unknownMacro"));
+    assert!(note.html.contains(" after"));
+}
