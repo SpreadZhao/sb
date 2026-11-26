@@ -1,3 +1,4 @@
+mod query;
 use axum::{
     Router,
     body::Body,
@@ -6,7 +7,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::get,
 };
-use secondbrain::{Backlinks, content_path, is_note, note_url, render, request_path};
+use secondbrain::{Backlinks, content_path, document, is_note, note_url, render, request_path};
 use std::{
     env,
     error::Error,
@@ -19,6 +20,10 @@ use tower_http::services::ServeFile;
 use url::Url;
 
 const STYLE_DIR: &str = ".sb/css";
+struct Reader {
+    root: PathBuf,
+    queries: bool,
+}
 
 fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
     let relative_dir = Path::new(STYLE_DIR);
@@ -104,20 +109,23 @@ fn directory_listing(root: &Path, relative: &Path, directory: &Path) -> io::Resu
 }
 
 async fn read_file(
-    State(root): State<Arc<PathBuf>>,
+    State(reader): State<Arc<Reader>>,
     request: Request<Body>,
 ) -> Result<Response, StatusCode> {
+    let root = &reader.root;
     let relative = request_path(request.uri().path()).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let file = content_path(&root, &relative).map_err(|e| match e.kind() {
+    let file = content_path(root, &relative).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => StatusCode::NOT_FOUND,
         io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     })?;
     if file.is_dir() {
-        return tokio::task::spawn_blocking(move || directory_listing(&root, &relative, &file))
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+        return tokio::task::spawn_blocking(move || {
+            directory_listing(&reader.root, &relative, &file)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
     }
     if !file.is_file() {
         return Err(StatusCode::NOT_FOUND);
@@ -126,8 +134,18 @@ async fn read_file(
         let source = tokio::fs::read_to_string(file)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if reader.queries
+            && source.contains("sb-query")
+            && request.method() == axum::http::Method::GET
+        {
+            let html = query::page(root, &relative, &source)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return page(root, maud::PreEscaped(html))
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+        }
         return tokio::task::spawn_blocking(move || {
-            page(&root, maud::PreEscaped(render(&source).html))
+            page(&reader.root, maud::PreEscaped(render(&source).html))
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -147,17 +165,56 @@ async fn read_file(
     Ok(response.into_response())
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "Usage: sb serve <repository> [path]";
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    let usage = "Usage: sb serve [--queries] <repository> [path]\n       sb read [--fields path,url,meta,...] <file-or-directory>";
     if args.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!("{usage}");
         return Ok(());
     }
+    if args.first().is_some_and(|s| s == "read") {
+        let fields;
+        let path = match args.as_slice() {
+            [_, path] => {
+                fields = document::FIELDS.to_vec();
+                path
+            }
+            [_, flag, list, path] if flag == "--fields" => {
+                fields = list
+                    .to_str()
+                    .ok_or("expected UTF-8 field names")?
+                    .split(',')
+                    .collect();
+                if fields.iter().any(|f| !document::FIELDS.contains(f)) {
+                    return Err("unknown sb read field".into());
+                }
+                path
+            }
+            _ => return Err(usage.into()),
+        };
+        let result = document::read(
+            &env::current_dir()?.canonicalize()?,
+            Path::new(path),
+            &fields,
+            io::BufWriter::new(io::stdout().lock()),
+        );
+        return match result {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            other => Ok(other?),
+        };
+    }
+    let queries = args.get(1).is_some_and(|s| s == "--queries");
+    if queries {
+        args.remove(1);
+    }
     if !(2..=3).contains(&args.len()) || args[0] != "serve" {
         return Err(usage.into());
     }
+    serve(args, queries)
+}
+
+#[tokio::main]
+async fn serve(args: Vec<std::ffi::OsString>, queries: bool) -> Result<(), Box<dyn Error>> {
     let root = Path::new(&args[1]).canonicalize()?;
     if !root.is_dir() {
         return Err("expected a repository directory".into());
@@ -170,7 +227,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let site = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
     let _backlinks = Backlinks::scan(&root, &site)?;
-    let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(root.clone())));
+    let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
+        root: root.clone(),
+        queries,
+    })));
     if let Some(relative) = args.get(2).map(Path::new) {
         content_path(&root, relative)?;
         let url = note_url(&site, relative)?;
@@ -214,8 +274,10 @@ mod tests {
         ] {
             std::fs::write(styles.join(file), "").unwrap();
         }
-        let app = Router::new()
-            .fallback_service(get(read_file).with_state(Arc::new(root.canonicalize().unwrap())));
+        let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
+            root: root.canonicalize().unwrap(),
+            queries: false,
+        })));
         for route in ["/", "/Article", "/Article/", "/Article/a%20%26%20%231.md"] {
             let response = app
                 .clone()

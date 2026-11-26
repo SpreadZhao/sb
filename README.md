@@ -17,6 +17,27 @@ sb serve /path/to/notes '实验/媒体.md'
 
 正文支持 GFM 提示块（NOTE、TIP、IMPORTANT、WARNING、CAUTION）、只读复选框、删除线和脚注。上下标可使用公式（如 `$m^2$`）或 HTML（如 `H<sub>2</sub>O`）。独立的 `~2~` 会按删除线渲染。
 
+正文和任务都用 `<span class="tag">标签名</span>` 标记标签。一个元素表示一个标签，元素里的文字就是完整名称。
+
+```md
+这篇笔记属于 <span class="tag">课程/操作系统</span>。
+
+- [ ] 读调度器源码 <span class="tag">TODO</span>
+```
+
 在笔记仓库的 `.sb/css/` 中放入样式表，即可为笔记页和目录页设置默认缩放及图片尺寸。阅读器按文件名顺序加载目录直属的所有 CSS 文件。刷新时会重新发现文件。目录缺失或为空时使用浏览器默认样式。
+
+## 读取和查询笔记
+
+在笔记仓库根目录运行 `sb read <文件或目录>`，每篇 Markdown 输出一行 JSON。用 `--fields` 只计算脚本需要的字段。例如，`sb read --fields path,meta '课程'` 读取目录内各篇笔记的路径和 YAML。`nodes` 保留 Markdown 元素的嵌套关系，`source` 和节点的 UTF-8 字节范围可定位原文。正文标签在 `tags`，文章分类在 `meta.tags`。任务提供复选框状态、文字、HTML、标签和源行号，`笔记URL#sb-task-行号` 可直接定位复选框。
+
+对自己信任的笔记仓库运行 `sb serve --queries /path/to/notes` 来执行 `sb-query` 围栏。每个围栏是本地 Bash 脚本，拥有启动服务的用户权限。工作目录是仓库根目录，标准输入是当前笔记的 JSON，`SB_NOTE` 是其相对路径。脚本输出的 Markdown 在原位置渲染一次。普通 `sb serve` 会把围栏显示为代码。
+
+````md
+```sb-query
+sb read --fields path,tasks '课程' |
+  jq -r '. as $note | .tasks[] | select(.checked == false) | "- " + .text + " · " + $note.path'
+```
+````
 
 后续工作与验收方法见 [开发交接](HANDOFF.md)。本项目使用 [MIT 许可证](LICENSE)。

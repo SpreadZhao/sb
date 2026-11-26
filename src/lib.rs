@@ -1,4 +1,5 @@
 //! CommonMark notes and the in-memory reverse link index.
+pub mod document;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use math_core::{LatexToMathML, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
@@ -10,7 +11,8 @@ use std::{
 use url::Url;
 use walkdir::WalkDir;
 
-fn events(source: &str) -> Parser<'_> {
+/// Parse a note with the same Markdown extensions as the reader.
+pub fn events(source: &str) -> Parser<'_> {
     Parser::new_ext(
         source,
         Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
@@ -54,9 +56,37 @@ fn mermaid(source: &str) -> String {
 }
 
 pub fn render(source: &str) -> RenderedNote {
+    render_events(task_anchors(source, events(source).into_offset_iter()))
+}
+
+/// Give query results a link back to the checkbox at its current source line.
+pub fn task_anchors<'a>(
+    source: &'a str,
+    events: impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
+) -> impl Iterator<Item = Event<'a>> {
+    let mut lines = None;
+    events.map(move |(event, range)| {
+        let Event::TaskListMarker(checked) = event else {
+            return event;
+        };
+        let offsets = lines.get_or_insert_with(|| {
+            source
+                .match_indices('\n')
+                .map(|(offset, _)| offset)
+                .collect::<Vec<_>>()
+        });
+        let line = 1 + offsets.partition_point(|&i| i < range.start);
+        let input = maud::html! {
+            input id=(format!("sb-task-{line}")) type="checkbox" disabled checked[checked];
+        };
+        Event::Html(input.into_string().into())
+    })
+}
+
+/// Render an existing event stream with the reader's YAML, math and diagram handling.
+pub fn render_events<'a>(mut input: impl Iterator<Item = Event<'a>>) -> RenderedNote {
     let mut metadata = Vec::new();
     let converter = LatexToMathML::default();
-    let mut input = events(source);
     let stream = std::iter::from_fn(|| {
         loop {
             let event = input.next()?;

@@ -16,6 +16,34 @@ fn metadata_is_ordered_raw_text_and_html_is_kept() {
 }
 
 #[test]
+fn inline_tags_remain_html_in_prose_and_tasks_and_literal_in_code() {
+    let note = render(
+        r#"<span class="tag">课程/操作系统</span> #普通文字
+
+- [ ] 读调度器 <span class="tag">TODO</span>
+
+`<span class="tag">行内示例</span>`
+
+```html
+<span class="tag">围栏示例</span>
+```
+"#,
+    );
+    assert!(
+        note.html
+            .contains(r#"<span class="tag">课程/操作系统</span> #普通文字"#)
+    );
+    assert!(
+        note.html
+            .contains(r#"读调度器 <span class="tag">TODO</span></li>"#)
+    );
+    assert_eq!(note.html.matches(r#"<span class="tag">"#).count(), 2);
+    for example in ["行内示例", "围栏示例"] {
+        assert!(note.html.contains(&format!("&gt;{example}&lt;/span&gt;")));
+    }
+}
+
+#[test]
 fn backlinks_use_browser_urls_and_only_real_markdown_links() {
     let root = std::env::temp_dir().join(format!(
         "secondbrain-{}-{}",
