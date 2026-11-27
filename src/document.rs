@@ -185,11 +185,6 @@ impl<'a> Document<'a> {
     }
 
     fn tasks(&self, base: &Url) -> Vec<Value> {
-        let newlines: Vec<_> = self
-            .source
-            .match_indices('\n')
-            .map(|(offset, _)| offset)
-            .collect();
         let mut items = Vec::<Item>::new();
         let mut tasks = Vec::new();
         for (event, range) in &self.events {
@@ -204,12 +199,10 @@ impl<'a> Document<'a> {
                 Event::End(TagEnd::Item) => {
                     let item = items.pop().expect("balanced list items");
                     if let Some(checked) = item.checked {
-                        let line = 1 + newlines.partition_point(|&offset| offset < item.start);
                         let html = task_html(item.body, base);
                         let fragment = Html::parse_fragment(&html);
                         let text: String = fragment.root_element().text().collect();
                         let task = json!({
-                            "line": line,
                             "checked": checked,
                             "text": text.trim(),
                             "html": html,

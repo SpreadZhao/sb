@@ -29,9 +29,9 @@ sb serve /path/to/notes '实验/媒体.md'
 
 ## 读取和查询笔记
 
-在笔记仓库根目录运行 `sb read <文件或目录>`，每篇 Markdown 输出一行 JSON。用 `--fields` 只计算脚本需要的字段。例如，`sb read --fields path,meta '课程'` 读取目录内各篇笔记的路径和 YAML。`nodes` 保留 Markdown 元素的嵌套关系，`source` 和节点的 UTF-8 字节范围可定位原文。正文标签在 `tags`，文章分类在 `meta.tags`。任务提供复选框状态、文字、HTML、标签和源行号，`笔记URL#sb-task-行号` 可直接定位复选框。
+在笔记仓库根目录运行 `sb read <文件或目录>`，每篇 Markdown 输出一行 JSON。用 `--fields` 只计算脚本需要的字段。例如，`sb read --fields path,meta '课程'` 读取目录内各篇笔记的路径和 YAML。`nodes` 保留 Markdown 元素的嵌套关系，`source` 和节点的 UTF-8 字节范围可定位原文。正文标签在 `tags`，文章分类在 `meta.tags`。任务提供复选框状态、文字、HTML 和标签。需要跳到具体任务时，在目标任务里手写 `<a id="read-scheduler"></a>`，链接使用 `笔记URL#read-scheduler`。
 
-对自己信任的笔记仓库运行 `sb serve --queries /path/to/notes` 来执行 `sb-query` 围栏。每个围栏是本地 Bash 脚本，拥有启动服务的用户权限。工作目录是仓库根目录，标准输入是当前笔记的 JSON，`SB_NOTE` 是其相对路径。脚本输出的 Markdown 在原位置渲染一次。普通 `sb serve` 会把围栏显示为代码。
+用 `sb serve /path/to/notes` 打开信任的笔记仓库。访问笔记页时，每个 `sb-query` 围栏都会作为 Bash 脚本在仓库根目录执行，拥有启动服务的用户权限。要读取当前笔记或其他笔记，直接把路径传给 `sb read`。脚本的标准输出替换原围栏，随后整篇笔记统一解析和渲染。输出可以是 Markdown 或原生 HTML。
 
 ````md
 ```sb-query

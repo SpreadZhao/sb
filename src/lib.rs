@@ -56,31 +56,7 @@ fn mermaid(source: &str) -> String {
 }
 
 pub fn render(source: &str) -> RenderedNote {
-    render_events(task_anchors(source, events(source).into_offset_iter()))
-}
-
-/// Give query results a link back to the checkbox at its current source line.
-pub fn task_anchors<'a>(
-    source: &'a str,
-    events: impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
-) -> impl Iterator<Item = Event<'a>> {
-    let mut lines = None;
-    events.map(move |(event, range)| {
-        let Event::TaskListMarker(checked) = event else {
-            return event;
-        };
-        let offsets = lines.get_or_insert_with(|| {
-            source
-                .match_indices('\n')
-                .map(|(offset, _)| offset)
-                .collect::<Vec<_>>()
-        });
-        let line = 1 + offsets.partition_point(|&i| i < range.start);
-        let input = maud::html! {
-            input id=(format!("sb-task-{line}")) type="checkbox" disabled checked[checked];
-        };
-        Event::Html(input.into_string().into())
-    })
+    render_events(events(source))
 }
 
 /// Render an existing event stream with the reader's YAML, math and diagram handling.

@@ -22,7 +22,6 @@ use url::Url;
 const STYLE_DIR: &str = ".sb/css";
 struct Reader {
     root: PathBuf,
-    queries: bool,
 }
 
 fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
@@ -131,18 +130,11 @@ async fn read_file(
         return Err(StatusCode::NOT_FOUND);
     }
     if is_note(&relative) {
-        let source = tokio::fs::read_to_string(file)
+        let mut source = tokio::fs::read_to_string(file)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if reader.queries
-            && source.contains("sb-query")
-            && request.method() == axum::http::Method::GET
-        {
-            let html = query::page(root, &relative, &source)
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            return page(root, maud::PreEscaped(html))
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+        if source.contains("sb-query") && request.method() == axum::http::Method::GET {
+            source = query::expand(root, &source).await;
         }
         return tokio::task::spawn_blocking(move || {
             page(&reader.root, maud::PreEscaped(render(&source).html))
@@ -166,8 +158,8 @@ async fn read_file(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "Usage: sb serve [--queries] <repository> [path]\n       sb read [--fields path,url,meta,...] <file-or-directory>";
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let usage = "Usage: sb serve <repository> [path]\n       sb read [--fields path,url,meta,...] <file-or-directory>";
     if args.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!("{usage}");
         return Ok(());
@@ -203,18 +195,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             other => Ok(other?),
         };
     }
-    let queries = args.get(1).is_some_and(|s| s == "--queries");
-    if queries {
-        args.remove(1);
-    }
     if !(2..=3).contains(&args.len()) || args[0] != "serve" {
         return Err(usage.into());
     }
-    serve(args, queries)
+    serve(args)
 }
 
 #[tokio::main]
-async fn serve(args: Vec<std::ffi::OsString>, queries: bool) -> Result<(), Box<dyn Error>> {
+async fn serve(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn Error>> {
     let root = Path::new(&args[1]).canonicalize()?;
     if !root.is_dir() {
         return Err("expected a repository directory".into());
@@ -227,10 +215,8 @@ async fn serve(args: Vec<std::ffi::OsString>, queries: bool) -> Result<(), Box<d
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let site = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
     let _backlinks = Backlinks::scan(&root, &site)?;
-    let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
-        root: root.clone(),
-        queries,
-    })));
+    let app = Router::new()
+        .fallback_service(get(read_file).with_state(Arc::new(Reader { root: root.clone() })));
     if let Some(relative) = args.get(2).map(Path::new) {
         content_path(&root, relative)?;
         let url = note_url(&site, relative)?;
@@ -276,7 +262,6 @@ mod tests {
         }
         let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
             root: root.canonicalize().unwrap(),
-            queries: false,
         })));
         for route in ["/", "/Article", "/Article/", "/Article/a%20%26%20%231.md"] {
             let response = app

@@ -1,11 +1,7 @@
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
-use secondbrain::{
-    document::{Document, FIELDS},
-    events as markdown_events, render_events, task_anchors,
-};
 use std::{env, io, path::Path, process::Stdio, time::Duration};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt},
     process::Command,
     time::timeout,
 };
@@ -38,7 +34,7 @@ impl Drop for ProcessGroup {
     }
 }
 
-async fn run(root: &Path, path: &Path, script: &str, record: &[u8]) -> io::Result<String> {
+async fn run(root: &Path, script: &str) -> io::Result<String> {
     let exe = env::current_exe()?;
     let mut dirs = vec![exe.parent().expect("executable directory").to_path_buf()];
     dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
@@ -53,10 +49,9 @@ async fn run(root: &Path, path: &Path, script: &str, record: &[u8]) -> io::Resul
         script,
     ])
     .current_dir(root)
-    .env("SB_NOTE", path)
     .env_remove("BASH_ENV")
     .env("PATH", env::join_paths(dirs).map_err(io::Error::other)?)
-    .stdin(Stdio::piped())
+    .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true);
@@ -65,17 +60,10 @@ async fn run(root: &Path, path: &Path, script: &str, record: &[u8]) -> io::Resul
     let mut child = cmd.spawn()?;
     #[cfg(unix)]
     let mut group = ProcessGroup(child.id());
-    let mut stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
-    let send = async move {
-        match stdin.write_all(record).await {
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            result => result,
-        }
-    };
-    let (status, (), out, err) = timeout(Duration::from_secs(120), async {
-        tokio::try_join!(child.wait(), send, output(stdout), output(stderr))
+    let (status, out, err) = timeout(Duration::from_secs(120), async {
+        tokio::try_join!(child.wait(), output(stdout), output(stderr))
     })
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "sb-query exceeded 120 seconds"))??;
@@ -92,36 +80,74 @@ async fn run(root: &Path, path: &Path, script: &str, record: &[u8]) -> io::Resul
     String::from_utf8(out).map_err(io::Error::other)
 }
 
-pub async fn page(root: &Path, path: &Path, source: &str) -> io::Result<String> {
-    let document = Document::parse(source);
-    if !document.events.iter().any(|(event, _)| query(event)) {
-        return Ok(render_events(task_anchors(source, document.events.into_iter())).html);
-    }
-    let mut record = serde_json::to_vec(&document.record(path, FIELDS)?)?;
-    record.push(b'\n');
-    let mut events = task_anchors(source, document.events.into_iter());
-    let mut page = Vec::new();
-    while let Some(event) = events.next() {
+pub async fn expand(root: &Path, source: &str) -> String {
+    let mut events = secondbrain::events(source).into_offset_iter();
+    let mut expanded = String::new();
+    let mut copied = 0;
+    while let Some((event, range)) = events.next() {
         if !query(&event) {
-            page.push(event);
             continue;
         }
         let mut script = String::new();
-        for part in events.by_ref() {
+        for (part, _) in events.by_ref() {
             match part {
                 Event::Text(text) => script.push_str(&text),
                 Event::End(TagEnd::CodeBlock) => break,
                 _ => {}
             }
         }
-        let fragment = match run(root, path, &script, &record).await {
-            Ok(markdown) => render_events(markdown_events(&markdown)).html,
-            Err(error) => {
-                maud::html! { pre class="sb-query-error" { code { (error) } } }.into_string()
-            }
+        let fragment = match run(root, &script).await {
+            Ok(markdown) => markdown,
+            Err(error) => maud::html! { pre class="sb-query-error" { code { (error) } } }
+                .into_string()
+                .replace('\n', "&#10;"),
         };
-        let block = maud::html! { div class="sb-query" { (maud::PreEscaped(fragment)) } };
-        page.push(Event::Html(block.into_string().into()));
+        expanded.push_str(&source[copied..range.start]);
+        let line_start = source[..range.start]
+            .rfind(['\r', '\n'])
+            .map_or(0, |i| i + 1);
+        // Subsequent lines stay in the same container. A list marker on the
+        // opening line becomes indentation, while quote markers repeat.
+        let prefix: String = source[line_start..range.start]
+            .chars()
+            .map(|c| match c {
+                ' ' | '\t' | '>' => c,
+                _ => ' ',
+            })
+            .collect();
+        let tail = &source[range.end..];
+        let tail_starts_with_break = tail.starts_with(['\r', '\n']);
+        let consumed_line_break = source[..range.end].ends_with('\n');
+        let fragment = if tail_starts_with_break && !consumed_line_break {
+            fragment
+                .strip_suffix("\r\n")
+                .or_else(|| fragment.strip_suffix('\n'))
+                .unwrap_or(&fragment)
+        } else {
+            &fragment
+        };
+        let mut lines = fragment.split_inclusive('\n');
+        if let Some(first) = lines.next() {
+            expanded.push_str(first);
+        }
+        for line in lines {
+            expanded.push_str(&prefix);
+            expanded.push_str(line);
+        }
+        if consumed_line_break && !tail.is_empty() {
+            // An unclosed fence can end at its container's boundary. Keep the
+            // next line from becoming a continuation of the generated text.
+            if !fragment.ends_with('\n') {
+                expanded.push('\n');
+            }
+            if !tail_starts_with_break {
+                expanded.push('\n');
+            }
+        } else if fragment.ends_with('\n') && tail_starts_with_break {
+            expanded.push_str(&prefix);
+        }
+        copied = range.end;
     }
-    Ok(render_events(page.into_iter()).html)
+    expanded.push_str(&source[copied..]);
+    expanded
 }

@@ -40,6 +40,7 @@ fn read_keeps_source_structure_and_scopes_task_html() {
     );
     assert_eq!(record["tasks"][1]["tags"], json!(["子"]));
     assert_eq!(record["tasks"][1]["checked"], true);
+    assert!(record["tasks"][0].get("line").is_none());
     assert!(
         record["tasks"][0]["html"]
             .as_str()
@@ -66,7 +67,7 @@ impl Drop for Server {
     }
 }
 impl Server {
-    fn start(queries: bool) -> Self {
+    fn start() -> Self {
         let root = std::env::temp_dir().join(format!(
             "sb-query-{}-{}",
             std::process::id(),
@@ -76,15 +77,29 @@ impl Server {
                 .as_nanos()
         ));
         fs::create_dir(&root).unwrap();
-        fs::write(root.join("other.md"), "---\nmessage: first\n---\n").unwrap();
-        let page = r#"before
+        let page = r#"---
+message: first
+---
+[before][generated]
 
-~~~sb-query
-read -r note
-[[ $note == *index.md* ]]
-sb read --fields meta other.md
-printf '\n~~~sb-query\nprintf GENERATED\n~~~\n'
-~~~
+> [!NOTE]
+> ~~~sb-query
+> printf 'one\n\ntwo\n\n\n'
+> ~~~
+>
+> still quoted
+
+- ~~~sb-query
+  printf 'first item\n\nsecond paragraph\n'
+  ~~~
+
+~~~~sb-query
+if read -r input; then exit 1; fi
+if [[ -v SB_NOTE ]]; then exit 1; fi
+touch served
+sb read --fields meta index.md
+printf '\n[generated]: generated.md\n\n[output][shared]\n\n~~~sb-query\nprintf GENERATED\n~~~\n'
+~~~~
 
 ~~~sb-query
 printf '<bad>' >&2
@@ -92,15 +107,21 @@ exit 7
 ~~~
 
 after
+
+- [ ] <a id="manual-task"></a> task
+
+[shared]: shared.md
+
+> ~~~sb-query
+> printf unclosed
+outside the quote
 "#;
         fs::write(root.join("index.md"), page).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_sb"));
-        cmd.arg("serve");
-        if queries {
-            cmd.arg("--queries");
-        }
         let mut child = cmd
+            .arg("serve")
             .arg(&root)
+            .env_remove("SB_NOTE")
             .env("SECONDBRAIN_PORT", "0")
             .stdout(Stdio::piped())
             .spawn()
@@ -115,14 +136,14 @@ after
             url: Url::parse(addr.trim()).unwrap(),
         }
     }
-    fn get(&self) -> String {
+    fn request(&self, method: &str) -> String {
         let mut stream =
             TcpStream::connect((self.url.host_str().unwrap(), self.url.port().unwrap())).unwrap();
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(15)))
             .unwrap();
         stream
-            .write_all(b"GET /index.md HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            .write_all(format!("{method} /index.md HTTP/1.0\r\nHost: localhost\r\n\r\n").as_bytes())
             .unwrap();
         let mut html = String::new();
         stream.read_to_string(&mut html).unwrap();
@@ -132,8 +153,11 @@ after
 
 #[test]
 fn query_pages_see_current_files_and_render_generated_fences_once() {
-    let server = Server::start(true);
-    let first = server.get();
+    let server = Server::start();
+    assert!(server.request("HEAD").starts_with("HTTP/1.0 200"));
+    assert!(!server.root.join("served").exists());
+    let first = server.request("GET");
+    assert!(server.root.join("served").is_file());
     assert!(
         first.contains("first")
             && first.contains("<code class=\"language-sb-query\">printf GENERATED")
@@ -143,13 +167,20 @@ fn query_pages_see_current_files_and_render_generated_fences_once() {
             && first.contains("&lt;bad&gt;")
             && first.contains("<p>after</p>")
     );
+    assert!(first.contains("<a href=\"generated.md\">before</a>"));
+    assert!(first.contains("<a href=\"shared.md\">output</a>"));
+    assert!(first.contains("<p>one</p>\n<p>two</p>\n<p>still quoted</p>\n</blockquote>"));
+    assert!(first.contains("<p>unclosed</p>\n</blockquote>\n<p>outside the quote</p>"));
+    assert!(first.contains("<li>\n<p>first item</p>\n<p>second paragraph</p>\n</li>"));
+    assert!(first.contains("id=\"manual-task\"") && !first.contains("sb-task-"));
+    let path = server.root.join("index.md");
     fs::write(
-        server.root.join("other.md"),
-        "---\nmessage: refreshed\n---\n",
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("message: first", "message: refreshed"),
     )
     .unwrap();
-    let next = server.get();
-    assert!(next.contains("refreshed") && !next.contains("first"));
-    let plain = Server::start(false).get();
-    assert!(plain.contains("sb read --fields") && !plain.contains("sb-query-error"));
+    let next = server.request("GET");
+    assert!(next.contains("refreshed") && !next.contains("\"message\":\"first\""));
 }
