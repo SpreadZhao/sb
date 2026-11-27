@@ -6,7 +6,7 @@
 
 - [src/lib.rs](src/lib.rs) 的 `events` 定义 Markdown 方言，`render` 在一次请求内生成 HTML、MathML 和 Mermaid SVG。YAML 风格块以原文返回，字段含义由笔记作者决定。
 - [src/main.rs](src/main.rs) 的 `read_file` 在每次请求时读取文件。`page` 用同一份目录枚举逻辑为笔记页和目录页生成文件树，文件夹使用原生 `details`，当前路径的父目录默认展开。`content_path` 负责约束可读路径，附件通过公开路径读取，支持本机已有内容的 git-annex 链接。
-- [src/defaults.css](src/defaults.css) 定义基础布局。页面按内置、仓库 `.sb/css/`、命令行 `--css` 的顺序加载，内置样式置于低优先级 CSS 层。
+- [src/defaults.css](src/defaults.css) 定义基础布局、提示块和标签样式。页面按内置、仓库 `.sb/css/`、命令行 `--css` 的顺序加载，内置样式置于低优先级 CSS 层。
 - [src/reader.js](src/reader.js) 连接顶部的侧栏开关，并从最终正文的 `h1` 到 `h6` 生成 Outline。标题已有 ID 时直接复用，否则给网页中的标题生成唯一 ID。大纲区域在正文之外，点击项时走浏览器原生锚点跳转。
 - 改动前运行 `cargo test --locked`。改动后既要测试库，也要通过 `sb serve` 打开临时数据仓库，编辑文件、刷新同一 URL，验证返回内容随之更新。[渲染及反向链接测试](tests/reading.rs)
 
