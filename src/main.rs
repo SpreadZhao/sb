@@ -63,7 +63,12 @@ fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
         .collect()
 }
 
-fn page(reader: &Reader, relative: &Path, body: maud::Markup) -> io::Result<Response> {
+fn page(
+    reader: &Reader,
+    relative: &Path,
+    body: maud::Markup,
+    outline: bool,
+) -> io::Result<Response> {
     let styles = stylesheets(&reader.root)?;
     let files = file_tree(reader, relative, Path::new(""), &reader.root).ok();
     let has_files = files.is_some();
@@ -80,9 +85,14 @@ fn page(reader: &Reader, relative: &Path, body: maud::Markup) -> io::Result<Resp
                 }
             }
             body class="sb-reader" {
-                @if has_files {
+                @if has_files || outline {
                     header id="sb-toolbar" hidden {
-                        button id="sb-files-toggle" type="button" aria-controls="sb-files" aria-expanded="true" { "Files" }
+                        @if has_files {
+                            button id="sb-files-toggle" type="button" aria-controls="sb-files" aria-expanded="true" { "Files" }
+                        }
+                        @if outline {
+                            button id="sb-outline-toggle" type="button" aria-controls="sb-outline" aria-expanded="false" hidden { "Outline" }
+                        }
                     }
                 }
                 @if let Some(files) = files {
@@ -90,8 +100,13 @@ fn page(reader: &Reader, relative: &Path, body: maud::Markup) -> io::Result<Resp
                         nav aria-label="Files" { (files) }
                     }
                 }
+                @if outline {
+                    aside id="sb-outline" hidden {
+                        nav aria-label="Outline" { ul {} }
+                    }
+                }
                 (body)
-                @if has_files {
+                @if has_files || outline {
                     script { (maud::PreEscaped(include_str!("reader.js"))) }
                 }
             }
@@ -189,7 +204,7 @@ fn directory_listing(reader: &Reader, relative: &Path, directory: &Path) -> io::
             }
         }
     };
-    page(reader, relative, listing)
+    page(reader, relative, listing, false)
 }
 
 async fn extra_stylesheet(
@@ -277,7 +292,7 @@ async fn read_file(
                     }
                 }
             };
-            let mut response = page(&reader, &relative, body)?;
+            let mut response = page(&reader, &relative, body, is_get)?;
             if is_get {
                 response
                     .headers_mut()
@@ -547,9 +562,11 @@ mod tests {
             if route.ends_with("/nested.md") {
                 let toolbar = listing.find("<header id=\"sb-toolbar\"").unwrap();
                 let files = listing.find("<aside id=\"sb-files\"").unwrap();
+                let outline = listing.find("<aside id=\"sb-outline\" hidden>").unwrap();
                 let body = listing.find("<main><h1>Nested</h1>").unwrap();
-                assert!(toolbar < files && files < body);
+                assert!(toolbar < files && files < outline && outline < body);
                 assert!(listing.contains("aria-controls=\"sb-files\" aria-expanded=\"true\""));
+                assert!(listing.contains("aria-controls=\"sb-outline\" aria-expanded=\"false\""));
                 assert_eq!(listing.matches("<details open>").count(), 3);
                 assert!(listing.contains("aria-current=\"page\">nested.md</a>"));
             } else if route.ends_with(".md") {
@@ -557,6 +574,7 @@ mod tests {
             } else if route == "/" {
                 assert!(listing.contains("href=\"/Article/\""));
                 assert!(!listing.contains(".git"));
+                assert!(!listing.contains("id=\"sb-outline\""));
             } else {
                 assert!(listing.contains("a &amp; #1.md"));
                 assert!(listing.contains("href=\"/Article/a%20&amp;%20%231.md\""));

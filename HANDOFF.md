@@ -7,7 +7,7 @@
 - [src/lib.rs](src/lib.rs) 的 `events` 定义 Markdown 方言，`render` 在一次请求内生成 HTML、MathML 和 Mermaid SVG。YAML 风格块以原文返回，字段含义由笔记作者决定。
 - [src/main.rs](src/main.rs) 的 `read_file` 在每次请求时读取文件。`page` 用同一份目录枚举逻辑为笔记页和目录页生成文件树，文件夹使用原生 `details`，当前路径的父目录默认展开。`content_path` 负责约束可读路径，附件通过公开路径读取，支持本机已有内容的 git-annex 链接。
 - [src/defaults.css](src/defaults.css) 定义基础布局。页面按内置、仓库 `.sb/css/`、命令行 `--css` 的顺序加载，内置样式置于低优先级 CSS 层。
-- [src/reader.js](src/reader.js) 连接顶部的 Files 按钮，控制文件侧栏显示。
+- [src/reader.js](src/reader.js) 连接顶部的侧栏开关，并从最终正文的 `h1` 到 `h6` 生成 Outline。标题已有 ID 时直接复用，否则给网页中的标题生成唯一 ID。大纲区域在正文之外，点击项时走浏览器原生锚点跳转。
 - 改动前运行 `cargo test --locked`。改动后既要测试库，也要通过 `sb serve` 打开临时数据仓库，编辑文件、刷新同一 URL，验证返回内容随之更新。[渲染及反向链接测试](tests/reading.rs)
 
 ## 正式迁移
@@ -62,4 +62,4 @@ GET 笔记页面时，服务调用 `Backlinks::scan` 从仓库原文计算反向
 
 ## 已定的范围
 
-首次启动可以直接浏览已有目录。新写的标题和块可用 HTML ID 手工定位。把目标笔记的章节或块嵌入当前页显示、自动为新标题生成锚点均未形成需求。模板、预制首页、搜索、标签索引和通用生命周期插件系统均未列入当前任务。公式复制稍后再议；Excalidraw 沿用迁移得到的预览。Markdown 的上下标扩展已经关闭，公式和原生 HTML 可用于排版上下标。
+首次启动可以直接浏览已有目录。需要长期引用标题或块时，在笔记里手写 HTML ID。把目标笔记的章节或块嵌入当前页显示尚未形成需求。模板、预制首页、搜索、标签索引和通用生命周期插件系统均未列入当前任务。公式复制稍后再议；Excalidraw 沿用迁移得到的预览。Markdown 的上下标扩展已经关闭，公式和原生 HTML 可用于排版上下标。
