@@ -2,7 +2,7 @@ mod query;
 use axum::{
     Router,
     body::Body,
-    extract::State,
+    extract::{Path as RoutePath, State},
     http::{HeaderValue, Request, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::get,
@@ -11,6 +11,7 @@ use secondbrain::{Backlinks, content_path, document, is_note, note_url, render, 
 use std::{
     env,
     error::Error,
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -20,9 +21,11 @@ use tower_http::services::ServeFile;
 use url::Url;
 
 const STYLE_DIR: &str = ".sb/css";
+const EXTRA_STYLE_URL: &str = "/.sb/cli-css";
 struct Reader {
     root: PathBuf,
     site: Url,
+    extra_styles: Vec<PathBuf>,
 }
 
 fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
@@ -60,52 +63,156 @@ fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
         .collect()
 }
 
-fn page(root: &Path, body: maud::Markup) -> io::Result<Response> {
-    let styles = stylesheets(root)?;
+fn page(reader: &Reader, relative: &Path, body: maud::Markup) -> io::Result<Response> {
+    let styles = stylesheets(&reader.root)?;
+    let files = file_tree(reader, relative, Path::new(""), &reader.root).ok();
+    let has_files = files.is_some();
     let document = maud::html! {
         (maud::DOCTYPE)
         html {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
+                style { (maud::PreEscaped(include_str!("defaults.css"))) }
                 @for href in styles { link rel="stylesheet" href=(href); }
+                @for index in 0..reader.extra_styles.len() {
+                    link rel="stylesheet" href=(format!("{EXTRA_STYLE_URL}/{index}"));
+                }
             }
-            body { (body) }
+            body class="sb-reader" {
+                @if has_files {
+                    header id="sb-toolbar" hidden {
+                        button id="sb-files-toggle" type="button" aria-controls="sb-files" aria-expanded="true" { "Files" }
+                    }
+                }
+                @if let Some(files) = files {
+                    aside id="sb-files" {
+                        nav aria-label="Files" { (files) }
+                    }
+                }
+                (body)
+                @if has_files {
+                    script { (maud::PreEscaped(include_str!("reader.js"))) }
+                }
+            }
         }
     };
     Ok(Html(document.into_string()).into_response())
 }
 
-fn directory_listing(root: &Path, relative: &Path, directory: &Path) -> io::Result<Response> {
-    // Keep the public URL when the requested directory is a symlink.
-    let base = Url::parse("http://localhost/").expect("valid base URL");
+struct DirectoryEntry {
+    label: String,
+    path: PathBuf,
+    href: String,
+    directory: Option<PathBuf>,
+}
+
+fn directory_entries(
+    reader: &Reader,
+    relative: &Path,
+    directory: &Path,
+) -> io::Result<Vec<DirectoryEntry>> {
     let mut entries = Vec::new();
     for entry in directory.read_dir()? {
-        let name = entry?.file_name();
+        let entry = entry?;
+        let name = entry.file_name();
         let child = relative.join(&name);
-        let Ok(resolved) = content_path(root, &child) else {
+        let Ok(resolved) = content_path(&reader.root, &child) else {
+            continue;
+        };
+        let Ok(metadata) = resolved.metadata() else {
             continue;
         };
         let Some(label) = name.to_str() else { continue };
-        let mut href = note_url(&base, &child)?.path().to_owned();
+        let mut href = note_url(&reader.site, &child)?.path().to_owned();
         let mut label = label.to_owned();
-        if resolved.is_dir() {
+        if metadata.is_dir() {
             href.push('/');
             label.push('/');
-        } else if !resolved.is_file() {
+        } else if !metadata.is_file() {
             continue;
         }
-        entries.push((label, href));
+        // Keep directory aliases clickable without recursing through symlink cycles.
+        let directory = (metadata.is_dir() && entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .then_some(resolved);
+        entries.push(DirectoryEntry {
+            label,
+            path: child,
+            href,
+            directory,
+        });
     }
-    entries.sort();
-    let parent = relative.parent().map(|p| note_url(&base, p)).transpose()?;
-    let listing = maud::html! {
+    entries.sort_by(|a, b| a.label.cmp(&b.label));
+    Ok(entries)
+}
+
+fn file_tree(
+    reader: &Reader,
+    current: &Path,
+    relative: &Path,
+    directory: &Path,
+) -> io::Result<maud::Markup> {
+    let entries = directory_entries(reader, relative, directory)?;
+    Ok(maud::html! {
         ul {
-            @if let Some(parent) = parent { li { a href=(parent.path()) { "../" } } }
-            @for (label, href) in entries { li { a href=(href) { (label) } } }
+            @for entry in entries {
+                li {
+                    @let children = entry.directory.as_ref()
+                        .and_then(|dir| file_tree(reader, current, &entry.path, dir).ok());
+                    @if let Some(children) = children {
+                        details open[current.starts_with(&entry.path)] {
+                            summary { (entry.label) }
+                            (children)
+                        }
+                    } @else {
+                        a href=(entry.href) aria-current=[(entry.path == current).then_some("page")] {
+                            (entry.label)
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn directory_listing(reader: &Reader, relative: &Path, directory: &Path) -> io::Result<Response> {
+    let entries = directory_entries(reader, relative, directory)?;
+    let parent = relative
+        .parent()
+        .map(|p| note_url(&reader.site, p))
+        .transpose()?;
+    let listing = maud::html! {
+        main {
+            ul {
+                @if let Some(parent) = parent { li { a href=(parent.path()) { "../" } } }
+                @for entry in entries { li { a href=(entry.href) { (entry.label) } } }
+            }
         }
     };
-    page(root, listing)
+    page(reader, relative, listing)
+}
+
+async fn extra_stylesheet(
+    State(reader): State<Arc<Reader>>,
+    RoutePath(index): RoutePath<usize>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let path = reader
+        .extra_styles
+        .get(index)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let css = tokio::fs::read(path)
+        .await
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        })?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/css"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        css,
+    ))
 }
 
 fn backlink_section(reader: &Reader, relative: &Path) -> io::Result<Option<maud::Markup>> {
@@ -144,12 +251,10 @@ async fn read_file(
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     })?;
     if file.is_dir() {
-        return tokio::task::spawn_blocking(move || {
-            directory_listing(&reader.root, &relative, &file)
-        })
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+        return tokio::task::spawn_blocking(move || directory_listing(&reader, &relative, &file))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
     }
     if !file.is_file() {
         return Err(StatusCode::NOT_FOUND);
@@ -172,7 +277,7 @@ async fn read_file(
                     }
                 }
             };
-            let mut response = page(&reader.root, body)?;
+            let mut response = page(&reader, &relative, body)?;
             if is_get {
                 response
                     .headers_mut()
@@ -200,7 +305,7 @@ async fn read_file(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "Usage: sb serve <repository> [path]\n       sb read [--fields path,url,meta,...] <file-or-directory>";
+    let usage = "Usage: sb serve [--css <file>]... <repository> [path]\n       sb read [--fields path,url,meta,...] <file-or-directory>";
     if args.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!("{usage}");
         return Ok(());
@@ -236,15 +341,38 @@ fn main() -> Result<(), Box<dyn Error>> {
             other => Ok(other?),
         };
     }
-    if !(2..=3).contains(&args.len()) || args[0] != "serve" {
+    if args.first().is_none_or(|arg| arg != "serve") {
         return Err(usage.into());
     }
-    serve(args)
+    let mut positional = Vec::new();
+    let mut extra_styles = Vec::new();
+    let mut args = args.into_iter().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--css" {
+            let path = PathBuf::from(args.next().ok_or("--css requires a file")?);
+            let resolved = path
+                .canonicalize()
+                .map_err(|e| format!("--css {}: {e}", path.display()))?;
+            if !resolved.is_file() {
+                return Err(format!("--css {}: expected a file", path.display()).into());
+            }
+            extra_styles.push(resolved);
+        } else if arg == "--" {
+            positional.extend(args);
+            break;
+        } else {
+            positional.push(arg);
+        }
+    }
+    if !(1..=2).contains(&positional.len()) {
+        return Err(usage.into());
+    }
+    serve(positional, extra_styles)
 }
 
 #[tokio::main]
-async fn serve(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn Error>> {
-    let root = Path::new(&args[1]).canonicalize()?;
+async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
+    let root = Path::new(&args[0]).canonicalize()?;
     if !root.is_dir() {
         return Err("expected a repository directory".into());
     }
@@ -255,11 +383,19 @@ async fn serve(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn Error>> {
         .unwrap_or(0);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let site = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
-    let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
+    let reader = Arc::new(Reader {
         root: root.clone(),
         site: site.clone(),
-    })));
-    if let Some(relative) = args.get(2).map(Path::new) {
+        extra_styles,
+    });
+    let mut app = Router::new().fallback_service(get(read_file).with_state(reader.clone()));
+    if !reader.extra_styles.is_empty() {
+        app = app.route(
+            &format!("{EXTRA_STYLE_URL}/{{index}}"),
+            get(extra_stylesheet).with_state(reader),
+        );
+    }
+    if let Some(relative) = args.get(1).map(Path::new) {
         content_path(&root, relative)?;
         let url = note_url(&site, relative)?;
         println!("{url}");
@@ -298,6 +434,7 @@ mod tests {
         let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
             root: root.canonicalize().unwrap(),
             site: Url::parse("http://localhost/").unwrap(),
+            extra_styles: Vec::new(),
         })));
         let fetch = |route: &'static str| {
             let app = app.clone();
@@ -356,9 +493,13 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir_all(root.join("Article/resources")).unwrap();
+        std::fs::create_dir_all(root.join("Article/resources/deep")).unwrap();
         std::fs::create_dir(root.join(".git")).unwrap();
         std::fs::write(root.join("Article/a & #1.md"), "# Hello").unwrap();
+        let nested = root.join("Article/resources/deep/nested.md");
+        std::fs::write(&nested, "# Nested").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, root.join("Article/loop")).unwrap();
         assert!(stylesheets(&root).unwrap().is_empty());
         let styles = root.join(STYLE_DIR);
         std::fs::create_dir_all(styles.join("nested")).unwrap();
@@ -373,23 +514,45 @@ mod tests {
         let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
             root: root.canonicalize().unwrap(),
             site: Url::parse("http://localhost/").unwrap(),
+            extra_styles: vec![PathBuf::from("first.css"), PathBuf::from("last.css")],
         })));
-        for route in ["/", "/Article", "/Article/", "/Article/a%20%26%20%231.md"] {
+        for route in [
+            "/",
+            "/Article",
+            "/Article/",
+            "/Article/a%20%26%20%231.md",
+            "/Article/resources/deep/nested.md",
+        ] {
             let response = app
                 .clone()
                 .oneshot(Request::builder().uri(route).body(Body::empty()).unwrap())
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
             let listing = std::str::from_utf8(&bytes).unwrap();
-            let first = listing.find("href=\"/.sb/css/10%20first%23.css\"").unwrap();
-            let last = listing.find("href=\"/.sb/css/20-last.css\"").unwrap();
-            assert!(first < last);
-            assert!(!listing.contains("skip.css") && !listing.contains("notes.txt"));
-            if route.ends_with(".md") {
+            let head = listing.split_once("</head>").unwrap().0;
+            let offsets = [
+                "<style>",
+                "href=\"/.sb/css/10%20first%23.css\"",
+                "href=\"/.sb/css/20-last.css\"",
+                "href=\"/.sb/cli-css/0\"",
+                "href=\"/.sb/cli-css/1\"",
+            ]
+            .map(|needle| head.find(needle).unwrap());
+            assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(!head.contains("skip.css") && !head.contains("notes.txt"));
+            if route.ends_with("/nested.md") {
+                let toolbar = listing.find("<header id=\"sb-toolbar\"").unwrap();
+                let files = listing.find("<aside id=\"sb-files\"").unwrap();
+                let body = listing.find("<main><h1>Nested</h1>").unwrap();
+                assert!(toolbar < files && files < body);
+                assert!(listing.contains("aria-controls=\"sb-files\" aria-expanded=\"true\""));
+                assert_eq!(listing.matches("<details open>").count(), 3);
+                assert!(listing.contains("aria-current=\"page\">nested.md</a>"));
+            } else if route.ends_with(".md") {
                 assert!(listing.contains("<h1>Hello</h1>"));
             } else if route == "/" {
                 assert!(listing.contains("href=\"/Article/\""));
@@ -400,6 +563,25 @@ mod tests {
                 assert!(listing.contains("href=\"/Article/resources/\""));
             }
         }
+        let moved = root.join("Article/moved.md");
+        std::fs::rename(nested, &moved).unwrap();
+        std::fs::copy(&moved, root.join("Article/resources/copied.md")).unwrap();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/Article/a%20%26%20%231.md")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let updated = std::str::from_utf8(&bytes).unwrap();
+        assert!(updated.contains("href=\"/Article/moved.md\""));
+        assert!(updated.contains("href=\"/Article/resources/copied.md\""));
+        assert!(!updated.contains("nested.md"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
