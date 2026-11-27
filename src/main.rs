@@ -22,6 +22,7 @@ use url::Url;
 const STYLE_DIR: &str = ".sb/css";
 struct Reader {
     root: PathBuf,
+    site: Url,
 }
 
 fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
@@ -107,6 +108,30 @@ fn directory_listing(root: &Path, relative: &Path, directory: &Path) -> io::Resu
     page(root, listing)
 }
 
+fn backlink_section(reader: &Reader, relative: &Path) -> io::Result<Option<maud::Markup>> {
+    let note = note_url(&reader.site, relative)?;
+    let index = Backlinks::scan(&reader.root, &reader.site)?;
+    let mut sources = index
+        .sources(note.path())
+        .filter(|source| *source != note.path())
+        .peekable();
+    if sources.peek().is_none() {
+        return Ok(None);
+    }
+    Ok(Some(maud::html! {
+        aside id="sb-backlinks" aria-labelledby="sb-backlinks-title" {
+            hr;
+            h2 id="sb-backlinks-title" { "Backlinks" }
+            ul {
+                @for source in sources {
+                    @let path = request_path(source)?;
+                    li { a href=(source) { (path.display()) } }
+                }
+            }
+        }
+    }))
+}
+
 async fn read_file(
     State(reader): State<Arc<Reader>>,
     request: Request<Body>,
@@ -130,14 +155,30 @@ async fn read_file(
         return Err(StatusCode::NOT_FOUND);
     }
     if is_note(&relative) {
+        let is_get = request.method() == axum::http::Method::GET;
         let mut source = tokio::fs::read_to_string(file)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if source.contains("sb-query") && request.method() == axum::http::Method::GET {
+        if is_get && source.contains("sb-query") {
             source = query::expand(root, &source).await;
         }
         return tokio::task::spawn_blocking(move || {
-            page(&reader.root, maud::PreEscaped(render(&source).html))
+            let note = render(&source);
+            let body = maud::html! {
+                main { (maud::PreEscaped(note.html)) }
+                @if is_get {
+                    @if let Ok(Some(backlinks)) = backlink_section(&reader, &relative) {
+                        (backlinks)
+                    }
+                }
+            };
+            let mut response = page(&reader.root, body)?;
+            if is_get {
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            }
+            Ok::<_, io::Error>(response)
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -214,9 +255,10 @@ async fn serve(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn Error>> {
         .unwrap_or(0);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let site = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
-    let _backlinks = Backlinks::scan(&root, &site)?;
-    let app = Router::new()
-        .fallback_service(get(read_file).with_state(Arc::new(Reader { root: root.clone() })));
+    let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
+        root: root.clone(),
+        site: site.clone(),
+    })));
     if let Some(relative) = args.get(2).map(Path::new) {
         content_path(&root, relative)?;
         let url = note_url(&site, relative)?;
@@ -234,6 +276,74 @@ async fn serve(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn note_page_shows_backlinks_in_a_separate_region_only_when_present() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let root = env::temp_dir().join(format!(
+            "secondbrain-backlinks-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("notes")).unwrap();
+        fs::write(root.join("target.md"), "# Target\n\n[目录](#section)").unwrap();
+        fs::write(root.join("other.md"), "# Other").unwrap();
+        fs::write(root.join("example.md"), "```md\n[example](/target.md)\n```").unwrap();
+        let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
+            root: root.canonicalize().unwrap(),
+            site: Url::parse("http://localhost/").unwrap(),
+        })));
+        let fetch = |route: &'static str| {
+            let app = app.clone();
+            async move {
+                let response = app
+                    .oneshot(Request::builder().uri(route).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                String::from_utf8(bytes.to_vec()).unwrap()
+            }
+        };
+
+        let from = root.join("notes/a & b.md");
+        fs::write(&from, "[one](../target.md#section) [two](/target.md)").unwrap();
+        let note = fetch("/target.md").await;
+        let (body, backlinks) = note
+            .split_once("</main><aside id=\"sb-backlinks\"")
+            .unwrap();
+        assert!(body.contains("<main><h1>Target</h1>"));
+        assert!(backlinks.contains("<hr><h2 id=\"sb-backlinks-title\">Backlinks</h2>"));
+        assert_eq!(
+            backlinks
+                .matches("href=\"/notes/a%20&amp;%20b.md\"")
+                .count(),
+            1
+        );
+        assert!(backlinks.contains(">notes/a &amp; b.md</a>"));
+        assert!(!backlinks.contains("example.md") && !backlinks.contains("href=\"/target.md\""));
+
+        fs::write(&from, "[moved](../other.md)").unwrap();
+        let note = fetch("/target.md").await;
+        assert!(!note.contains("id=\"sb-backlinks\"") && !note.contains("<hr>"));
+        assert!(fetch("/other.md").await.contains(">notes/a &amp; b.md</a>"));
+
+        fs::remove_file(from).unwrap();
+        assert!(!fetch("/other.md").await.contains("id=\"sb-backlinks\""));
+        fs::write(root.join("invalid.md"), [0xff]).unwrap();
+        let note = fetch("/target.md").await;
+        assert!(note.contains("<h1>Target</h1>"));
+        assert!(!note.contains("id=\"sb-backlinks\""));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test]
     async fn directory_requests_link_to_children_by_their_public_urls() {
@@ -262,6 +372,7 @@ mod tests {
         }
         let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
             root: root.canonicalize().unwrap(),
+            site: Url::parse("http://localhost/").unwrap(),
         })));
         for route in ["/", "/Article", "/Article/", "/Article/a%20%26%20%231.md"] {
             let response = app
