@@ -1,5 +1,6 @@
 mod properties;
 mod query;
+mod search;
 use axum::{
     Router,
     body::Body,
@@ -144,6 +145,7 @@ fn page(
                         @if has_files {
                             button id="sb-files-toggle" type="button" aria-controls="sb-files" aria-expanded="true" { "Files" }
                         }
+                        button id="sb-search-open" type="button" aria-haspopup="dialog" title="搜索文件和内容 (Ctrl / ⌘ K)" { "搜索" }
                         @if outline {
                             button id="sb-outline-toggle" type="button" aria-controls="sb-outline" aria-expanded="false" hidden { "Outline" }
                         }
@@ -472,6 +474,28 @@ async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Bo
         extra_styles,
     });
     let mut app = Router::new()
+        .route(
+            "/.sb/search",
+            get(search::results).with_state(reader.clone()),
+        )
+        .route(
+            "/.sb/search.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("search.js"),
+                )
+            }),
+        )
+        .route(
+            "/.sb/search.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("search.css"),
+                )
+            }),
+        )
         .route(&format!("{HIGHLIGHT_URL}/{{file}}"), get(highlight_asset))
         .fallback_service(get(read_file).with_state(reader.clone()));
     if !reader.extra_styles.is_empty() {

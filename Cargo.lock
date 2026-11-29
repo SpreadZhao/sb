@@ -1106,6 +1106,7 @@ dependencies = [
  "open",
  "percent-encoding",
  "pulldown-cmark",
+ "regex",
  "scraper",
  "serde",
  "serde-saphyr",

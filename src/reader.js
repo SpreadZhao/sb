@@ -1,5 +1,21 @@
 (() => {
   const toolbar = document.getElementById('sb-toolbar');
+  const searchButton = document.getElementById('sb-search-open');
+  const openSearch = () => import('/.sb/search.js').then(search => search.openSearch());
+  searchButton?.addEventListener('click', openSearch);
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.altKey &&
+        searchButton && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      openSearch();
+    }
+  });
+  function searchArrival() {
+    if (location.hash.startsWith('#sb-find=')) import('/.sb/search.js').then(search => search.showMatch());
+  }
+  window.addEventListener('pageshow', searchArrival);
+  window.addEventListener('hashchange', searchArrival);
+
   // A TODO can occur inside a sentence or on a line of its own.
   const todoStates = {todo: '○ 待办', in_progress: '◐ 进行中', pending: 'Ⅱ 等待中',
     done: '✓ 已完成', cancelled: '× 已取消'};
