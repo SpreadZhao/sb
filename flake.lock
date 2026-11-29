@@ -36,7 +36,11 @@
     },
     "root": {
       "inputs": {
-        "naw": "naw"
+        "naw": "naw",
+        "nixpkgs": [
+          "naw",
+          "nixpkgs"
+        ]
       }
     }
   },

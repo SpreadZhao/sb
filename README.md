@@ -1,6 +1,16 @@
 # secondbrain
 
-本地 CommonMark 笔记阅读器。源码构建需要稳定版 Rust、Node.js 和 npm，`nix develop` 已包含这些工具。克隆本仓库后，运行以下命令安装并打开一篇笔记。
+本地 CommonMark 笔记阅读器。使用启用了 flakes 的 Nix 可以直接打开笔记：
+
+```sh
+nix run github:SpreadZhao/sb -- serve /path/to/notes '实验/媒体.md'
+```
+
+用 `nix profile add github:SpreadZhao/sb` 将 `sb` 安装到用户环境。若 Nix 尚未开启 flakes，在 `nix` 后加上 `--extra-experimental-features 'nix-command flakes'` 即可为本次命令启用。
+
+其他 flake 可以通过 `inputs.sb.url = "github:SpreadZhao/sb";` 引入，并在 NixOS 的 `environment.systemPackages` 或开发环境中使用 `inputs.sb.packages.${pkgs.stdenv.hostPlatform.system}.default`。
+
+也可以用 Cargo 安装。源码构建需要稳定版 Rust、Node.js 和 npm，`nix develop` 已包含这些工具。在源码仓库运行：
 
 ```sh
 cargo install --path . --locked
