@@ -119,6 +119,7 @@ struct DirectoryEntry {
     label: String,
     path: PathBuf,
     href: String,
+    is_dir: bool,
     directory: Option<PathBuf>,
 }
 
@@ -141,23 +142,24 @@ fn directory_entries(
         let Some(label) = name.to_str() else { continue };
         let mut href = note_url(&reader.site, &child)?.path().to_owned();
         let mut label = label.to_owned();
-        if metadata.is_dir() {
+        let is_dir = metadata.is_dir();
+        if is_dir {
             href.push('/');
             label.push('/');
         } else if !metadata.is_file() {
             continue;
         }
         // Keep directory aliases clickable without recursing through symlink cycles.
-        let directory = (metadata.is_dir() && entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .then_some(resolved);
+        let directory =
+            (is_dir && entry.file_type().is_ok_and(|kind| kind.is_dir())).then_some(resolved);
         entries.push(DirectoryEntry {
             label,
             path: child,
             href,
+            is_dir,
             directory,
         });
     }
-    entries.sort_by(|a, b| a.label.cmp(&b.label));
     Ok(entries)
 }
 
@@ -167,7 +169,8 @@ fn file_tree(
     relative: &Path,
     directory: &Path,
 ) -> io::Result<maud::Markup> {
-    let entries = directory_entries(reader, relative, directory)?;
+    let mut entries = directory_entries(reader, relative, directory)?;
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.label.cmp(&b.label)));
     Ok(maud::html! {
         ul {
             @for entry in entries {
@@ -191,7 +194,8 @@ fn file_tree(
 }
 
 fn directory_listing(reader: &Reader, relative: &Path, directory: &Path) -> io::Result<Response> {
-    let entries = directory_entries(reader, relative, directory)?;
+    let mut entries = directory_entries(reader, relative, directory)?;
+    entries.sort_by(|a, b| a.label.cmp(&b.label));
     let parent = relative
         .parent()
         .map(|p| note_url(&reader.site, p))
@@ -565,6 +569,12 @@ mod tests {
                 let outline = listing.find("<aside id=\"sb-outline\" hidden>").unwrap();
                 let body = listing.find("<main><h1>Nested</h1>").unwrap();
                 assert!(toolbar < files && files < outline && outline < body);
+                let tree = &listing[files..outline];
+                let folder = tree.find("<summary>resources/</summary>").unwrap();
+                let file = tree.find(">a &amp; #1.md</a>").unwrap();
+                assert!(folder < file);
+                #[cfg(unix)]
+                assert!(tree.find(">loop/</a>").unwrap() < folder);
                 assert!(listing.contains("aria-controls=\"sb-files\" aria-expanded=\"true\""));
                 assert!(listing.contains("aria-controls=\"sb-outline\" aria-expanded=\"false\""));
                 assert_eq!(listing.matches("<details open>").count(), 3);

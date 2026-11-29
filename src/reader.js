@@ -15,6 +15,18 @@
   const files = document.getElementById('sb-files');
   if (files) {
     enableToggle(document.getElementById('sb-files-toggle'), files);
+    const current = files.querySelector('[aria-current="page"]');
+    if (current) {
+      requestAnimationFrame(() => {
+        const panel = files.getBoundingClientRect();
+        if (!panel.height) return;
+        const row = current.getBoundingClientRect();
+        // Rectangles include CSS zoom; scrollTop uses the panel's local pixels.
+        const scale = files.offsetHeight / panel.height;
+        files.scrollTop += (row.top + row.height / 2 - panel.top) * scale
+          - files.clientTop - files.clientHeight / 2;
+      });
+    }
   }
 
   const outline = document.getElementById('sb-outline');
