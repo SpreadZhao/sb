@@ -2,9 +2,9 @@ mod properties;
 mod query;
 mod search;
 use axum::{
-    Router,
+    Json, Router,
     body::Body,
-    extract::{Path as RoutePath, State},
+    extract::{Path as RoutePath, Query, State},
     http::{HeaderValue, Request, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::get,
@@ -314,6 +314,30 @@ fn backlink_section(reader: &Reader, relative: &Path) -> io::Result<Option<maud:
     }))
 }
 
+#[derive(serde::Deserialize)]
+struct PreviewNote {
+    path: String,
+}
+
+async fn preview_note(
+    State(reader): State<Arc<Reader>>,
+    Query(note): Query<PreviewNote>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let relative = request_path(&note.path).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !is_note(&relative) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let file =
+        secondbrain::content_file(&reader.root, &relative).map_err(|_| StatusCode::NOT_FOUND)?;
+    let source = tokio::fs::read_to_string(file)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let body = tokio::task::spawn_blocking(move || query::preview(&source))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)))
+}
+
 async fn read_file(
     State(reader): State<Arc<Reader>>,
     request: Request<Body>,
@@ -474,6 +498,16 @@ async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Bo
         extra_styles,
     });
     let mut app = Router::new()
+        .route("/.sb/preview", get(preview_note).with_state(reader.clone()))
+        .route(
+            "/.sb/preview.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("preview.js"),
+                )
+            }),
+        )
         .route(
             "/.sb/search",
             get(search::results).with_state(reader.clone()),

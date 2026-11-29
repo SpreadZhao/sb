@@ -10,6 +10,24 @@ fn query(event: &Event<'_>) -> bool {
     matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if info.as_ref() == "sb-query")
 }
 
+/// Render the note body for a hover without launching any query processes.
+pub fn preview(source: &str) -> String {
+    let mut events = secondbrain::events(source);
+    let body = std::iter::from_fn(|| {
+        let event = events.next()?;
+        if !query(&event) {
+            return Some(event);
+        }
+        events
+            .by_ref()
+            .find(|part| matches!(part, Event::End(TagEnd::CodeBlock)));
+        Some(Event::Html(
+            "<p data-sb-preview-query>打开笔记查看动态查询结果。</p>".into(),
+        ))
+    });
+    secondbrain::render_events(body).html
+}
+
 async fn output(pipe: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let mut data = Vec::new();

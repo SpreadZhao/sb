@@ -265,32 +265,32 @@
   const outline = document.getElementById('sb-outline');
   if (!outline) return;
 
-  const headings = Array.from(
-    document.querySelectorAll('body.sb-reader > main :is(h1, h2, h3, h4, h5, h6)'),
-    heading => ({
-      heading,
-      label: heading.textContent.trim(),
-      level: Number(heading.tagName[1])
-    })
-  ).filter(entry => entry.label);
-  if (headings.length === 0) return;
-
-  const topLevel = headings.reduce((level, entry) => Math.min(level, entry.level), 6);
-  const list = outline.querySelector('ul');
-  let nextId = 1;
-  for (const { heading, label, level } of headings) {
-    if (!heading.id) {
+  function headingsFor(root) {
+    const headings = Array.from(root.querySelectorAll(headingSelector))
+      .filter(heading => heading.textContent.trim());
+    let nextId = 1;
+    for (const heading of headings) {
+      if (heading.id) continue;
       let id;
-      do {
-        id = 'sb-heading-' + nextId++;
-      } while (document.getElementById(id));
+      do { id = 'sb-heading-' + nextId++; } while (root.getRootNode().getElementById(id));
       heading.id = id;
     }
+    return headings;
+  }
+
+  const main = document.querySelector('body.sb-reader > main');
+  const headings = headingsFor(main);
+  import('/.sb/preview.js').then(({ enablePreviews }) => enablePreviews(main, outline, headingsFor, blockAtAnchor));
+  if (headings.length === 0) return;
+
+  const topLevel = headings.reduce((level, h) => Math.min(level, Number(h.tagName[1])), 6);
+  const list = outline.querySelector('ul');
+  for (const heading of headings) {
     const item = document.createElement('li');
-    item.style.setProperty('--sb-outline-depth', level - topLevel);
+    item.style.setProperty('--sb-outline-depth', Number(heading.tagName[1]) - topLevel);
     const link = document.createElement('a');
     link.href = '#' + encodeURIComponent(heading.id);
-    link.textContent = label;
+    link.textContent = heading.textContent.trim();
     item.append(link);
     list.append(item);
   }

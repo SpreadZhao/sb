@@ -173,18 +173,36 @@ outside the quote
         }
     }
     fn request(&self, method: &str) -> String {
+        self.request_path(method, "/index.md")
+    }
+    fn request_path(&self, method: &str, path: &str) -> String {
         let mut stream =
             TcpStream::connect((self.url.host_str().unwrap(), self.url.port().unwrap())).unwrap();
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(15)))
             .unwrap();
         stream
-            .write_all(format!("{method} /index.md HTTP/1.0\r\nHost: localhost\r\n\r\n").as_bytes())
+            .write_all(format!("{method} {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").as_bytes())
             .unwrap();
         let mut html = String::new();
         stream.read_to_string(&mut html).unwrap();
         html
     }
+}
+
+#[test]
+fn hover_renders_static_body_without_running_queries() {
+    let server = Server::start();
+    let response = server.request_path("GET", "/.sb/preview?path=%2Findex.md");
+    assert!(response.starts_with("HTTP/1.0 200") || response.starts_with("HTTP/1.1 200"));
+    let html: String = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(html.contains("manual-task") && html.contains("data-sb-preview-query"));
+    assert!(
+        !html.contains("touch served")
+            && !html.contains("sb-files")
+            && !html.contains("sb-backlinks")
+    );
+    assert!(!server.root.join("served").exists());
 }
 
 #[test]
