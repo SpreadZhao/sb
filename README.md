@@ -23,6 +23,8 @@ sb serve /path/to/notes '实验/媒体.md'
 
 正文支持 GFM 提示块（NOTE、TIP、IMPORTANT、WARNING、CAUTION）、只读复选框、删除线和脚注。上下标可使用公式（如 `$m^2$`）或 HTML（如 `H<sub>2</sub>O`）。独立的 `~2~` 会按删除线渲染。
 
+行内高亮直接写 HTML，例如 `这是<mark>重点</mark>。`。高亮内部也可以使用 Markdown 粗体、链接和行内代码。
+
 正文和任务都用 `<span class="tag">标签名</span>` 标记标签。一个元素表示一个标签，元素里的文字就是完整名称。
 
 ```md

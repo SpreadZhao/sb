@@ -191,7 +191,7 @@
     background-color: color-mix(in srgb, var(--sb-alert-color) 7%, transparent);
   }
 
-  .sb-reader main blockquote[class*="markdown-alert-"]:not(:has(> .markdown-alert-title))::before {
+  .sb-reader main blockquote[class*="markdown-alert-"]:not(:has(> .markdown-alert-title, > p:first-child > .markdown-alert-title))::before {
     content: var(--sb-alert-title);
     display: block;
     margin-block-end: .35em;
@@ -225,9 +225,28 @@
   }
 
   .tag {
-    background: rgb(127 127 127 / 15%);
-    border-radius: .25em;
-    padding-inline: .3em;
+    display: inline-block;
+    box-sizing: border-box;
+    max-inline-size: 100%;
+    margin-block: .1em;
+    padding: .1em .6em;
+    border: 1px solid #b6d9cb;
+    border-color: light-dark(#b6d9cb, #39645a);
+    border-radius: 999px;
+    background: #eaf6f0;
+    background: light-dark(#eaf6f0, #193a32);
+    color: #205c4d;
+    color: light-dark(#205c4d, #b7ead8);
+    font-size: .85em;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .tag::before {
+    content: "#" / "";
+    margin-inline-end: .12em;
+    opacity: .72;
   }
 
   @media (max-width: 44rem) {
