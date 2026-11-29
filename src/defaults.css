@@ -160,6 +160,59 @@
   .sb-reader main img { vertical-align: middle; }
   .sb-reader main img.align-center { display: block; margin-inline: auto; }
   .sb-reader main img.align-right { display: block; margin-inline-start: auto; }
+  .sb-reader main img[aria-haspopup="dialog"] { cursor: zoom-in; }
+
+  html:has(#sb-image-preview[open]) { overflow: hidden; }
+  #sb-image-preview {
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: .75rem;
+    border: 0;
+    background: transparent;
+  }
+  #sb-image-preview[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: .5rem;
+  }
+  #sb-image-preview::backdrop { background: rgb(12 15 19 / 92%); }
+  .sb-preview-close {
+    justify-self: end;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid rgb(255 255 255 / 50%);
+    border-radius: 50%;
+    background: #252a30;
+    color: white;
+    font: 1.5rem/1 system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .sb-preview-view {
+    container-type: size;
+    display: flex;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .sb-preview-zoom {
+    flex: none;
+    margin: auto;
+    padding: 0;
+    border: 0;
+    background: white;
+    cursor: zoom-in;
+    user-select: none;
+  }
+  .sb-preview-zoom[aria-pressed="true"] { cursor: zoom-out; }
+  .sb-preview-zoom.can-pan { cursor: grab; }
+  .sb-preview-zoom.can-pan:active { cursor: grabbing; }
+  #sb-image-preview button:focus-visible { outline: 2px solid #73b7ff; outline-offset: -2px; }
 
   .sb-reader main :is(code, pre) {
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -260,3 +313,13 @@
     }
   }
 }
+
+/* Preview sizing is independent of the vault's article image dimensions. */
+#sb-image-preview img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100cqw;
+  max-height: 100cqh;
+}
+#sb-image-preview [aria-pressed="true"] img { max-width: none; max-height: none; }
