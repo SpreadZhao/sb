@@ -125,8 +125,8 @@ export function enablePreviews(main, outline, headingsFor, blockAtAnchor) {
   const card = document.createElement('aside');
   card.id = 'sb-link-preview';
   card.setAttribute('popover', 'manual');
-  card.setAttribute('aria-label', '笔记预览');
-  card.innerHTML = '<header><a></a></header><article tabindex="0" aria-label="预览正文"></article>';
+  card.setAttribute('aria-label', 'Note preview');
+  card.innerHTML = '<header><a></a></header><article tabindex="0" aria-label="Preview content"></article>';
   const openNote = card.querySelector('header a');
   const content = card.querySelector('article');
   document.body.append(card);
@@ -179,7 +179,7 @@ export function enablePreviews(main, outline, headingsFor, blockAtAnchor) {
     const name = url.pathname.split('/').pop();
     try { openNote.textContent = decodeURIComponent(name); } catch { openNote.textContent = name; }
     openNote.href = url.href;
-    content.replaceChildren(fragment?.hasChildNodes() ? fragment : '打开原文查看此位置。');
+    content.replaceChildren(fragment?.hasChildNodes() ? fragment : 'Open note to view this target.');
     content.scrollTop = 0;
     link.setAttribute('aria-details', card.id);
     card.showPopover();

@@ -61,21 +61,21 @@ function createSearch() {
   document.head.append(css);
   const box = document.createElement('dialog');
   box.id = 'sb-search';
-  box.setAttribute('aria-label', '搜索文件和内容');
+  box.setAttribute('aria-label', 'Search files and content');
   box.innerHTML = `
     <div class="sb-search-bar">
-      <input type="text" role="combobox" aria-label="搜索文件和内容" placeholder="搜索文件和内容…"
+      <input type="text" role="combobox" aria-label="Search files and content" placeholder="Search files and content…"
         aria-autocomplete="list" aria-controls="sb-search-results" aria-expanded="true"
         maxlength="256" spellcheck="false" autocomplete="off">
-      <button type="button" class="sb-search-close" aria-label="关闭搜索">×</button>
+      <button type="button" class="sb-search-close" aria-label="Close search">×</button>
     </div>
-    <fieldset class="sb-search-scopes" aria-label="搜索范围">
-      <label><input type="radio" name="sb-scope" value="all" checked>全部</label>
-      <label><input type="radio" name="sb-scope" value="files">仅文件名</label>
-      <label><input type="radio" name="sb-scope" value="content">仅正文</label>
+    <fieldset class="sb-search-scopes" aria-label="Search scope">
+      <label><input type="radio" name="sb-scope" value="all" checked>All</label>
+      <label><input type="radio" name="sb-scope" value="files">File names</label>
+      <label><input type="radio" name="sb-scope" value="content">Content</label>
     </fieldset>
-    <div id="sb-search-results" role="listbox" aria-label="搜索结果"></div>
-    <footer><span role="status" aria-live="polite"></span><span aria-hidden="true">↑ ↓ 选择 · Enter 打开</span></footer>`;
+    <div id="sb-search-results" role="listbox" aria-label="Search results"></div>
+    <footer><span role="status" aria-live="polite"></span><span aria-hidden="true">↑ ↓ select · Enter open</span></footer>`;
   document.body.append(box);
   const input = box.querySelector('[role=combobox]');
   const list = box.querySelector('[role=listbox]');
@@ -102,7 +102,7 @@ function createSearch() {
     list.replaceChildren();
     input.removeAttribute('aria-activedescendant');
     const q = input.value.trim();
-    status.textContent = q ? '搜索中…' : '输入关键词开始搜索';
+    status.textContent = q ? 'Searching…' : 'Type to search';
     if (!q) return;
     const controller = new AbortController();
     request = controller;
@@ -115,11 +115,11 @@ function createSearch() {
         const {total, hits} = await res.json();
         if (controller.signal.aborted) return;
         list.replaceChildren(...hits.map(resultRow));
-        status.textContent = total > hits.length ? `显示前 ${hits.length} 个，共 ${total} 个文件` :
-          total ? `${total} 个文件` : '没有找到匹配的文件';
+        status.textContent = total > hits.length ? `Showing ${hits.length} of ${total} files` :
+          total ? `${total} ${total === 1 ? 'file' : 'files'}` : 'No matching files';
         select(0);
       } catch {
-        if (!controller.signal.aborted) status.textContent = '搜索失败，请重新输入后再试';
+        if (!controller.signal.aborted) status.textContent = 'Search failed';
       }
     }, 150);
   }

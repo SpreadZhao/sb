@@ -22,10 +22,10 @@ pub fn preview(source: &str) -> String {
             .by_ref()
             .find(|part| matches!(part, Event::End(TagEnd::CodeBlock)));
         Some(Event::Html(
-            "<p data-sb-preview-query>打开笔记查看动态查询结果。</p>".into(),
+            "<p data-sb-preview-query>Open note to run query.</p>".into(),
         ))
     });
-    secondbrain::render_events(body).html
+    secondbrain::render_events(body)
 }
 
 async fn output(pipe: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {

@@ -3,18 +3,22 @@ use std::{
     fs,
     time::{SystemTime, UNIX_EPOCH},
 };
-use url::Url;
 
 #[test]
 fn links_in_note_text_and_properties_preserve_literal_contexts() {
     use secondbrain::links::property_text;
-    let prose = "见https://example.org/page?q=1&b=2。另见[另一篇](other.md#part)。";
-    for html in [render(prose).html, property_text(prose).into_string()] {
-        assert!(html.contains(r#"<a href="https://example.org/page?q=1&amp;b=2">https://example.org/page?q=1&amp;b=2</a>。"#), "{html}");
-        assert!(html.contains(r#"<a href="other.md#part">另一篇</a>"#));
+    let prose = "See https://example.org/page?q=1&b=2\u{3002}Also [another](other.md#part).";
+    for html in [render(prose), property_text(prose).into_string()] {
+        assert!(
+            html.contains(
+                "<a href=\"https://example.org/page?q=1&amp;b=2\">https://example.org/page?q=1&amp;b=2</a>\u{3002}"
+            ),
+            "{html}"
+        );
+        assert!(html.contains(r#"<a href="other.md#part">another</a>"#));
     }
-    let sample = "已有 [https://example.org](other.md) 和 <a href='other.md'>https://example.org</a>\n\n`https://example.org`\n\n```text\nhttps://example.org\n```";
-    assert_eq!(render(sample).html.matches("<a href=").count(), 2);
+    let sample = "Existing [https://example.org](other.md) and <a href='other.md'>https://example.org</a>\n\n`https://example.org`\n\n```text\nhttps://example.org\n```";
+    assert_eq!(render(sample).matches("<a href=").count(), 2);
     assert!(
         !property_text("<img src=x onerror=oops>")
             .into_string()
@@ -28,40 +32,33 @@ fn links_in_note_text_and_properties_preserve_literal_contexts() {
 }
 
 #[test]
-fn metadata_is_ordered_raw_text_and_html_is_kept() {
-    let source = "---\nx: 1\n---\n\n文字\n\n---\nx: [2, 3]\n---\n\n<video controls></video>";
-    let note = render(source);
-    assert_eq!(note.metadata, ["x: 1\n", "x: [2, 3]\n"]);
-    assert!(note.html.contains("<p>文字</p>"));
-    assert!(note.html.contains("<video controls></video>"));
-    assert!(!note.html.contains("x:"));
+fn metadata_blocks_are_omitted_and_raw_html_is_kept() {
+    let source = "---\nx: 1\n---\n\nText\n\n---\nx: [2, 3]\n---\n\n<video controls></video>";
+    let html = render(source);
+    assert!(html.contains("<p>Text</p>"));
+    assert!(html.contains("<video controls></video>"));
+    assert!(!html.contains("x:"));
 }
 
 #[test]
 fn inline_tags_remain_html_in_prose_and_tasks_and_literal_in_code() {
-    let note = render(
-        r#"<span class="tag">课程/操作系统</span> #普通文字
+    let html = render(
+        r#"<span class="tag">courses/os</span> #plain
 
-- [ ] 读调度器 <span class="tag">TODO</span>
+- [ ] Read scheduler <span class="tag">TODO</span>
 
-`<span class="tag">行内示例</span>`
+`<span class="tag">inline-example</span>`
 
 ```html
-<span class="tag">围栏示例</span>
+<span class="tag">fenced-example</span>
 ```
 "#,
     );
-    assert!(
-        note.html
-            .contains(r#"<span class="tag">课程/操作系统</span> #普通文字"#)
-    );
-    assert!(
-        note.html
-            .contains(r#"读调度器 <span class="tag">TODO</span></li>"#)
-    );
-    assert_eq!(note.html.matches(r#"<span class="tag">"#).count(), 2);
-    for example in ["行内示例", "围栏示例"] {
-        assert!(note.html.contains(&format!("&gt;{example}&lt;/span&gt;")));
+    assert!(html.contains(r#"<span class="tag">courses/os</span> #plain"#));
+    assert!(html.contains(r#"Read scheduler <span class="tag">TODO</span></li>"#));
+    assert_eq!(html.matches(r#"<span class="tag">"#).count(), 2);
+    for example in ["inline-example", "fenced-example"] {
+        assert!(html.contains(&format!("&gt;{example}&lt;/span&gt;")));
     }
 }
 
@@ -84,11 +81,10 @@ fn backlinks_use_browser_urls_and_only_real_markdown_links() {
     .unwrap();
     fs::write(
         root.join("other.md"),
-        "`[example](a%20b.md)` [external](https://example.org/a%20b.md)",
+        "`[example](a%20b.md)` [external](https://example.org/a%20b.md) [local](http://localhost:8080/a%20b.md)",
     )
     .unwrap();
-    let site = Url::parse("http://localhost:12345/").unwrap();
-    let index = Backlinks::scan(&root, &site).unwrap();
+    let index = Backlinks::scan(&root).unwrap();
     assert_eq!(
         index.sources("/a%20b.md").collect::<Vec<_>>(),
         ["/notes/source.md"]
@@ -99,7 +95,7 @@ fn backlinks_use_browser_urls_and_only_real_markdown_links() {
 
 #[test]
 fn render_tables_equations_and_only_mermaid_fences() {
-    let note = render(
+    let html = render(
         r#"| equation |
 | --- |
 | $a^2$ |
@@ -123,29 +119,28 @@ A --> B
 $\unknownMacro$ after
 "#,
     );
-    assert!(note.html.contains("<table>"));
-    assert!(note.html.contains("<msup>"));
-    assert!(note.html.contains("<mfrac>"));
-    assert!(note.html.contains("<code>$literal$</code>"));
-    assert_eq!(note.html.matches("data:image/svg+xml;base64,").count(), 1);
-    assert!(
-        note.html
-            .contains("<code class=\"language-text\">flowchart")
-    );
-    assert!(note.html.contains("\\unknownMacro"));
-    assert!(note.html.contains(" after"));
+    assert!(html.contains("<table>"));
+    assert!(html.contains("<msup>"));
+    assert!(html.contains("<mfrac>"));
+    assert!(html.contains("<code>$literal$</code>"));
+    assert_eq!(html.matches("data:image/svg+xml;base64,").count(), 1);
+    assert!(html.contains("<code class=\"language-text\">flowchart"));
+    assert!(html.contains("\\unknownMacro"));
+    assert!(html.contains(" after"));
 }
 
 #[test]
 fn native_extensions_render_in_prose_and_leave_query_blocks_literal() {
-    let body = render("> [!TIP]\n> 用法\n\n- [x] ~~旧~~ ~2~ ^2^ H<sub>2</sub>O m<sup>2</sup> [^1]\n\n[^1]: 注释\n\n```tasks\n- [ ] ~~原文~~\n```").html;
+    let body = render(
+        "> [!TIP]\n> Usage\n\n- [x] ~~old~~ ~2~ ^2^ H<sub>2</sub>O m<sup>2</sup> [^1]\n\n[^1]: Footnote\n\n```tasks\n- [ ] ~~raw~~\n```",
+    );
     for fragment in [
         "markdown-alert-tip",
         "type=\"checkbox\"",
-        "<del>旧</del>",
+        "<del>old</del>",
         "<del>2</del> ^2^ H<sub>2</sub>O m<sup>2</sup>",
         "footnote-definition",
-        "<code class=\"language-tasks\">- [ ] ~~原文~~",
+        "<code class=\"language-tasks\">- [ ] ~~raw~~",
     ] {
         assert!(body.contains(fragment), "missing {fragment}: {body}");
     }

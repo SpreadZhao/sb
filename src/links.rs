@@ -18,9 +18,10 @@ pub(crate) fn web_links(text: &str) -> Option<Markup> {
     let mut out = String::new();
     let mut end = 0;
     let mut offset = 0;
-    // CJK prose often places the next sentence directly after the URL.
+    // Fullwidth CJK punctuation and closing brackets that terminate a bare URL in prose.
     const PUNCTUATION: &[char] = &[
-        '，', '。', '；', '！', '？', '、', '）', '】', '》', '」', '』',
+        '\u{ff0c}', '\u{3002}', '\u{ff1b}', '\u{ff01}', '\u{ff1f}', '\u{3001}', '\u{ff09}',
+        '\u{3011}', '\u{300b}', '\u{300d}', '\u{300f}',
     ];
     for part in text.split_inclusive(PUNCTUATION) {
         for link in FINDER.links(part.trim_end_matches(PUNCTUATION)) {
@@ -78,9 +79,7 @@ pub fn property_text(text: &str) -> Markup {
                 } else {
                     dest_url.to_string()
                 };
-                static BASE: LazyLock<Url> =
-                    LazyLock::new(|| Url::parse("http://localhost/").unwrap());
-                if BASE
+                if crate::SITE
                     .join(&href)
                     .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto"))
                 {

@@ -17,15 +17,15 @@
   window.addEventListener('hashchange', searchArrival);
 
   // A TODO can occur inside a sentence or on a line of its own.
-  const todoStates = {todo: '○ 待办', in_progress: '◐ 进行中', pending: 'Ⅱ 等待中',
-    done: '✓ 已完成', cancelled: '× 已取消'};
+  const todoStates = {todo: '○ Todo', in_progress: '◐ In progress', pending: 'Ⅱ Pending',
+    done: '✓ Done', cancelled: '× Cancelled'};
   for (const todo of document.querySelectorAll('main span[data-todo]')) {
     if (todo.closest('pre, code')) continue;
     const data = todo.dataset;
     const status = data.status || 'todo';
     if (!todo.title) {
-      todo.title = [['创建', data.created], ['开始', data.start], ['计划', data.scheduled],
-        ['截止', data.due], ['任务 ID', data.taskId], ['依赖', data.dependsOn]]
+      todo.title = [['Created', data.created], ['Start', data.start], ['Scheduled', data.scheduled],
+        ['Due', data.due], ['Task ID', data.taskId], ['Depends on', data.dependsOn]]
         .filter(([, value]) => value).map(([name, value]) => name + ' ' + value).join(' · ');
     }
     const label = document.createElement('span');
@@ -38,17 +38,12 @@
       priority.textContent = 'P' + data.priority;
       todo.append(' ', priority);
     }
-    for (const [value, name] of [[data.completed, '完成'], [data.cancelled, '取消']]) {
+    for (const [value, name] of [[data.completed, 'Completed'], [data.cancelled, 'Cancelled']]) {
       if (!value) continue;
       const time = document.createElement('time');
       time.dateTime = value;
       time.textContent = name + ' ' + value;
       todo.append(' ', time);
-    }
-    if (status === 'done' && !data.completed) {
-      const missing = document.createElement('small');
-      missing.textContent = '完成时间未记录';
-      todo.append(' ', missing);
     }
   }
 

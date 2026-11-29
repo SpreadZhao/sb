@@ -8,12 +8,12 @@ pub fn panel(yaml: &str) -> Markup {
     match serde_saphyr::from_str::<Map<String, Value>>(yaml) {
         Ok(fields) => html! {
             @if !fields.is_empty() {
-                dl.sb-properties aria-label="笔记属性" { (rows(&fields)) }
+                dl.sb-properties aria-label="Properties" { (rows(&fields)) }
             }
         },
         Err(_) => html! {
             details.sb-properties {
-                summary { "查看 YAML 原文" }
+                summary { "YAML source" }
                 pre { (yaml) }
             }
         },
@@ -36,7 +36,7 @@ fn property_value(value: &Value, tags: bool) -> Markup {
         Value::Object(fields) if fields.is_empty() => html! { "{}" },
         Value::Object(fields) => html! {
             details {
-                summary { (fields.len()) " 个字段" }
+                summary { (fields.len()) (if fields.len() == 1 { " field" } else { " fields" }) }
                 dl { (rows(fields)) }
             }
         },
@@ -47,7 +47,7 @@ fn property_value(value: &Value, tags: bool) -> Markup {
                     @for item in items { li { (property_value(item, tags)) } }
                 }
                 details.sb-list-toggle {
-                    summary aria-label="展开或收起列表" title="展开或收起列表" { "🔻" }
+                    summary aria-label="Toggle list" title="Toggle list" { "🔻" }
                 }
             }
         },

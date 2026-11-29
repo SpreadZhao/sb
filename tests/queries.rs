@@ -12,43 +12,42 @@ use url::Url;
 
 #[test]
 fn read_keeps_source_structure_and_scopes_task_html() {
-    let source = "---\ntags: [课程]\n---\n\n## 调度\n\n- [ ] 父 <span class=\"tag\">父</span> [讲义][ref]\n  - [x] 子 <span class=\"tag\">子</span>\n\n~~~sb-query\nprintf example\n~~~\n\n[ref]: book.md\n";
+    let source = "---\ntags: [systems]\n---\n\n## Scheduling\n\n- [ ] parent <span class=\"tag\">parent</span> [slides][ref]\n  - [x] child <span class=\"tag\">child</span>\n\n~~~sb-query\nprintf example\n~~~\n\n[ref]: book.md\n";
     let doc = Document::parse(source);
-    let path = Path::new("资料/笔记.md");
+    let path = Path::new("café/note.md");
     let record = doc.record(path, FIELDS).unwrap();
     assert_eq!(
         doc.record(path, &["meta", "tags"]).unwrap(),
-        json!({"meta":{"tags":["课程"]},"tags":["父","子"]})
+        json!({"meta":{"tags":["systems"]},"tags":["parent","child"]})
     );
     assert_eq!(record["source"], source);
-    assert!(record.get("version").is_none() && record.get("diagnostics").is_none());
+    assert!(record.get("diagnostics").is_none());
     assert_eq!(record["nodes"][1]["data"], json!({"level":"H2"}));
     let span = record["nodes"][1]["children"][0]["range"]
         .as_array()
         .unwrap();
     assert_eq!(
         &source[span[0].as_u64().unwrap() as usize..span[1].as_u64().unwrap() as usize],
-        "调度"
+        "Scheduling"
     );
     assert_eq!(record["references"]["ref"]["dest_url"], "book.md");
-    assert_eq!(record["tasks"][0]["tags"], json!(["父"]));
+    assert_eq!(record["tasks"][0]["tags"], json!(["parent"]));
     assert!(
         !record["tasks"][0]["html"]
             .as_str()
             .unwrap()
             .contains("<ul>")
     );
-    assert_eq!(record["tasks"][1]["tags"], json!(["子"]));
+    assert_eq!(record["tasks"][1]["tags"], json!(["child"]));
     assert_eq!(record["tasks"][1]["checked"], true);
-    assert!(record["tasks"][0].get("line").is_none());
     assert!(
         record["tasks"][0]["html"]
             .as_str()
             .unwrap()
-            .contains("href=\"/%E8%B5%84%E6%96%99/book.md\"")
+            .contains("href=\"/caf%C3%A9/book.md\"")
     );
     assert_eq!(record["nodes"][3]["data"]["Fenced"], "sb-query");
-    let bad = Document::parse("---\ntags: [\n---\n\n正文")
+    let bad = Document::parse("---\ntags: [\n---\n\nBody")
         .record(path, FIELDS)
         .unwrap();
     assert!(bad["meta"].is_null() && bad["diagnostics"].is_array() && bad["nodes"].is_array());
@@ -56,17 +55,17 @@ fn read_keeps_source_structure_and_scopes_task_html() {
 
 #[test]
 fn todos_keep_completion_dates_and_resolve_links_in_the_source_note() {
-    let note = r#"句中 <span data-todo>稍后处理</span>。
+    let note = r#"Inline <span data-todo>follow up</span>.
 
-- <span data-todo id="work" data-status="done" data-completed="2026-07-04T15:20:00+08:00" data-priority="0" data-tags="TODO/link" data-depends-on="a b">看[笔记](book.md#part)</span>
-  - [ ] 练习
+- <span data-todo id="work" data-status="done" data-completed="2026-07-04T15:20:00+08:00" data-priority="0" data-tags="TODO/link" data-task-id="t1" data-depends-on="a b">Read [notes](book.md#part)</span>
+  - [ ] Exercise
 
-- <span data-todo data-status="done">旧记录</span>
+- <span data-todo data-status="done">Unrecorded completion</span>
 
-`<span data-todo>示例</span>`
+`<span data-todo>example</span>`
 
 ```html
-<span data-todo>源码</span>
+<span data-todo>source</span>
 ```
 "#;
     let record = Document::parse(note)
@@ -76,12 +75,14 @@ fn todos_keep_completion_dates_and_resolve_links_in_the_source_note() {
     assert_eq!(todos.len(), 3);
     assert_eq!(todos[0]["status"], "todo");
     assert!(todos[0]["priority"].is_null());
-    assert_eq!(todos[1]["text"], "看笔记");
+    assert!(todos[0].get("legacy_id").is_none());
+    assert_eq!(todos[1]["text"], "Read notes");
     assert_eq!(
         todos[1]["html"],
-        "看<a href=\"/notes/book.md#part\">笔记</a>"
+        "Read <a href=\"/notes/book.md#part\">notes</a>"
     );
     assert_eq!(todos[1]["completed"], "2026-07-04T15:20:00+08:00");
+    assert_eq!(todos[1]["task_id"], "t1");
     assert_eq!(todos[1]["depends_on"], json!(["a", "b"]));
     assert_eq!(todos[1]["priority"], 0);
     assert_eq!(todos[1]["url"], "/notes/log.md#work");
@@ -131,7 +132,6 @@ message: first
 
 ~~~~sb-query
 if read -r input; then exit 1; fi
-if [[ -v SB_NOTE ]]; then exit 1; fi
 touch served
 sb read --fields meta index.md
 printf '\n[generated]: generated.md\n\n[output][shared]\n\n~~~sb-query\nprintf GENERATED\n~~~\n'
@@ -157,7 +157,6 @@ outside the quote
         let mut child = cmd
             .arg("serve")
             .arg(&root)
-            .env_remove("SB_NOTE")
             .env("SECONDBRAIN_PORT", "0")
             .stdout(Stdio::piped())
             .spawn()
@@ -209,7 +208,7 @@ fn hover_renders_static_body_without_running_queries() {
 fn note_properties_render_the_file_header_in_order() {
     let server = Server::start();
     let path = server.root.join("index.md");
-    fs::write(&path, "---\nz: \"007\"\ntags: [one, two]\na: {b: '<img>', a: false}\n---\n正文\n\n---\nlater: not a header\n---\n").unwrap();
+    fs::write(&path, "---\nz: \"007\"\ntags: [one, two]\na: {b: '<img>', a: false}\n---\nBody\n\n---\nlater: not a header\n---\n").unwrap();
     let page = server.request("GET");
     let main = page
         .split_once("<main>")
@@ -226,14 +225,14 @@ fn note_properties_render_the_file_header_in_order() {
     assert_eq!(keys, ["z", "tags", "a", "b", "a"]);
     assert!(main.contains(">007<") && main.contains(r#"<span class="tag">two</span>"#));
     assert!(
-        main.contains("&lt;img&gt;") && main.contains(">false<") && main.contains("<p>正文</p>")
+        main.contains("&lt;img&gt;") && main.contains(">false<") && main.contains("<p>Body</p>")
     );
 
-    fs::write(&path, "---\nbad: [\n---\n正文").unwrap();
+    fs::write(&path, "---\nbad: [\n---\nBody").unwrap();
     assert!(server.request("GET").contains("<pre>bad: [\n</pre>"));
     fs::write(
         &path,
-        "```sb-query\nprintf '%s\\n' '---' 'from_query: true' '---' '正文'\n```",
+        "```sb-query\nprintf '%s\\n' '---' 'from_query: true' '---' 'Body'\n```",
     )
     .unwrap();
     assert!(!server.request("GET").contains(r#"data-field="from_query""#));
@@ -260,7 +259,7 @@ fn query_pages_see_current_files_and_render_generated_fences_once() {
     assert!(first.contains("<p>one</p>\n<p>two</p>\n<p>still quoted</p>\n</blockquote>"));
     assert!(first.contains("<p>unclosed</p>\n</blockquote>\n<p>outside the quote</p>"));
     assert!(first.contains("<li>\n<p>first item</p>\n<p>second paragraph</p>\n</li>"));
-    assert!(first.contains("id=\"manual-task\"") && !first.contains("sb-task-"));
+    assert!(first.contains("id=\"manual-task\""));
     let path = server.root.join("index.md");
     fs::write(
         &path,

@@ -8,9 +8,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Component, Path, PathBuf},
+    sync::LazyLock,
 };
 use url::Url;
 use walkdir::WalkDir;
+
+pub(crate) static SITE: LazyLock<Url> = LazyLock::new(|| Url::parse("http://sb.invalid/").unwrap());
 
 /// Parse a note with the same Markdown extensions as the reader.
 pub fn events(source: &str) -> Parser<'_> {
@@ -26,13 +29,7 @@ pub fn events(source: &str) -> Parser<'_> {
     )
 }
 
-pub struct RenderedNote {
-    pub html: String,
-    /// Contents of each YAML-style block, in document order.
-    pub metadata: Vec<String>,
-}
-
-fn block_text<'a>(events: &mut impl Iterator<Item = Event<'a>>, end: TagEnd) -> String {
+pub(crate) fn block_text<'a>(events: &mut impl Iterator<Item = Event<'a>>, end: TagEnd) -> String {
     let mut text = String::new();
     for event in events {
         match event {
@@ -56,22 +53,21 @@ fn mermaid(source: &str) -> String {
     .into_string()
 }
 
-pub fn render(source: &str) -> RenderedNote {
+pub fn render(source: &str) -> String {
     render_events(events(source))
 }
 
-/// Render an existing event stream with the reader's YAML, math and diagram handling.
-pub fn render_events<'a>(input: impl Iterator<Item = Event<'a>>) -> RenderedNote {
+/// Render an existing event stream with math, diagram, and bare-URL handling.
+pub fn render_events<'a>(input: impl Iterator<Item = Event<'a>>) -> String {
     let mut input = pulldown_cmark::TextMergeStream::new(input);
     let mut literal_depth = 0usize;
-    let mut metadata = Vec::new();
     let converter = LatexToMathML::default();
     let stream = std::iter::from_fn(|| {
         loop {
             let event = input.next()?;
             let output = match event {
                 Event::Start(Tag::MetadataBlock(kind)) => {
-                    metadata.push(block_text(&mut input, TagEnd::MetadataBlock(kind)));
+                    input.find(|e| *e == Event::End(TagEnd::MetadataBlock(kind)));
                     continue;
                 }
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
@@ -129,7 +125,7 @@ pub fn render_events<'a>(input: impl Iterator<Item = Event<'a>>) -> RenderedNote
     });
     let mut html = String::new();
     html::push_html(&mut html, stream);
-    RenderedNote { html, metadata }
+    html
 }
 
 pub fn is_note(path: &Path) -> bool {
@@ -137,10 +133,10 @@ pub fn is_note(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
-/// Construct the browser URL for an actual filename, including literal '%' and '#'.
-pub fn note_url(site: &Url, relative: &Path) -> io::Result<Url> {
-    let mut url = site.clone();
-    let mut segments = url.path_segments_mut().expect("HTTP site URL");
+/// Construct an internal URL for a repository-relative path, preserving literal '%' and '#'.
+pub fn note_url(relative: &Path) -> io::Result<Url> {
+    let mut url = SITE.clone();
+    let mut segments = url.path_segments_mut().expect("HTTP base URL");
     segments.clear();
     for component in relative.components() {
         match component {
@@ -158,6 +154,10 @@ pub fn note_url(site: &Url, relative: &Path) -> io::Result<Url> {
     }
     drop(segments);
     Ok(url)
+}
+
+pub fn url_path(relative: &Path) -> io::Result<String> {
+    Ok(note_url(relative)?.path().to_owned())
 }
 
 fn git_path(path: &Path) -> bool {
@@ -199,7 +199,7 @@ pub fn content_file(root: &Path, relative: &Path) -> io::Result<PathBuf> {
 pub struct Backlinks(BTreeMap<String, BTreeSet<String>>);
 
 impl Backlinks {
-    pub fn scan(root: &Path, site: &Url) -> io::Result<Self> {
+    pub fn scan(root: &Path) -> io::Result<Self> {
         let root = root.canonicalize()?;
         let mut notes = BTreeSet::new();
         let mut incoming = BTreeMap::<String, BTreeSet<String>>::new();
@@ -217,26 +217,24 @@ impl Backlinks {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            let source = note_url(site, relative)?;
-            notes.insert(relative.to_owned());
+            let source = note_url(relative)?;
+            let source_path = source.path().to_owned();
             let markdown = std::fs::read_to_string(&file)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
             for event in events(&markdown) {
                 if let Event::Start(Tag::Link { dest_url, .. }) = event
                     && let Ok(target) = source.join(&dest_url)
-                    && target.origin() == site.origin()
+                    && target.origin() == SITE.origin()
                     && let Ok(path) = request_path(target.path())
                     && is_note(&path)
+                    && let Ok(key) = url_path(&path)
                 {
-                    let key = note_url(site, &path)?;
-                    incoming
-                        .entry(key.path().to_owned())
-                        .or_default()
-                        .insert(source.path().to_owned());
+                    incoming.entry(key).or_default().insert(source_path.clone());
                 }
             }
+            notes.insert(source_path);
         }
-        incoming.retain(|url, _| request_path(url).is_ok_and(|path| notes.contains(&path)));
+        incoming.retain(|url, _| notes.contains(url));
         Ok(Self(incoming))
     }
 

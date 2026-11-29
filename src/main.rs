@@ -6,26 +6,31 @@ use axum::{
     Json, Router,
     body::Body,
     extract::{Path as RoutePath, Query, State},
-    http::{HeaderValue, Request, StatusCode, header},
+    http::{HeaderValue, Method, Request, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::get,
 };
-use secondbrain::{Backlinks, content_path, document, is_note, note_url, render, request_path};
+use secondbrain::{
+    Backlinks, content_file, content_path, document, is_note, render, request_path, url_path,
+};
 use std::{
     env,
     error::Error,
     ffi::OsString,
     io,
     path::{Path, PathBuf},
+    process::ExitCode,
     sync::Arc,
 };
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
-use url::Url;
 
 const STYLE_DIR: &str = ".sb/css";
 const EXTRA_STYLE_URL: &str = "/.sb/cli-css";
 const HIGHLIGHT_URL: &str = concat!("/.sb/highlight/", env!("SB_HIGHLIGHT_VERSION"));
+const USAGE: &str = "\
+Usage: sb serve [--css <file>]... <repository> [path]
+       sb read [--fields path,url,meta,...] <file-or-directory>";
 
 macro_rules! highlight_dist {
     ($file:literal) => {
@@ -75,7 +80,6 @@ async fn highlight_asset(
 
 struct Reader {
     root: PathBuf,
-    site: Url,
     extra_styles: Vec<PathBuf>,
 }
 
@@ -94,24 +98,21 @@ fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
         }
         Err(err) => return Err(err),
     };
-    let mut paths = Vec::new();
-    for entry in directory.read_dir()? {
-        let path = relative_dir.join(entry?.file_name());
-        if path.to_str().is_some()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
-            && content_path(root, &path).is_ok_and(|file| file.is_file())
+    let mut entries: Vec<_> = directory.read_dir()?.collect::<io::Result<_>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    let mut hrefs = Vec::new();
+    for entry in entries {
+        let path = relative_dir.join(entry.file_name());
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
+            && content_file(root, &path).is_ok()
+            && let Ok(href) = url_path(&path)
         {
-            paths.push(path);
+            hrefs.push(href);
         }
     }
-    paths.sort();
-    let base = Url::parse("http://localhost/").expect("valid base URL");
-    paths
-        .iter()
-        .map(|path| Ok(note_url(&base, path)?.path().to_owned()))
-        .collect()
+    Ok(hrefs)
 }
 
 fn page(
@@ -145,7 +146,7 @@ fn page(
                         @if has_files {
                             button id="sb-files-toggle" type="button" aria-controls="sb-files" aria-expanded="true" { "Files" }
                         }
-                        button id="sb-search-open" type="button" aria-haspopup="dialog" title="搜索文件和内容 (Ctrl / ⌘ K)" { "搜索" }
+                        button id="sb-search-open" type="button" aria-haspopup="dialog" title="Search files and content (Ctrl / ⌘ K)" { "Search" }
                         @if outline {
                             button id="sb-outline-toggle" type="button" aria-controls="sb-outline" aria-expanded="false" hidden { "Outline" }
                         }
@@ -194,13 +195,10 @@ async fn extra_stylesheet(
     ))
 }
 
-fn backlink_section(reader: &Reader, relative: &Path) -> io::Result<Option<maud::Markup>> {
-    let note = note_url(&reader.site, relative)?;
-    let index = Backlinks::scan(&reader.root, &reader.site)?;
-    let mut sources = index
-        .sources(note.path())
-        .filter(|source| *source != note.path())
-        .peekable();
+fn backlink_section(root: &Path, relative: &Path) -> io::Result<Option<maud::Markup>> {
+    let note = url_path(relative)?;
+    let index = Backlinks::scan(root)?;
+    let mut sources = index.sources(&note).filter(|&s| s != note).peekable();
     if sources.peek().is_none() {
         return Ok(None);
     }
@@ -231,8 +229,7 @@ async fn preview_note(
     if !is_note(&relative) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let file =
-        secondbrain::content_file(&reader.root, &relative).map_err(|_| StatusCode::NOT_FOUND)?;
+    let file = content_file(&reader.root, &relative).map_err(|_| StatusCode::NOT_FOUND)?;
     let source = tokio::fs::read_to_string(file)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -265,11 +262,13 @@ async fn read_file(
         return Err(StatusCode::NOT_FOUND);
     }
     if is_note(&relative) {
-        let is_get = request.method() == axum::http::Method::GET;
+        if request.method() != Method::GET {
+            return Ok(([(header::CACHE_CONTROL, "no-store")], Html("")).into_response());
+        }
         let source = tokio::fs::read_to_string(file)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let expanded = if is_get && source.contains("sb-query") {
+        let expanded = if source.contains("sb-query") {
             Some(query::expand(root, &source).await)
         } else {
             None
@@ -277,28 +276,24 @@ async fn read_file(
         return tokio::task::spawn_blocking(move || {
             let mut events = secondbrain::events(&source).into_offset_iter().peekable();
             let header = document::take_frontmatter(&source, &mut events);
-            let note = match expanded {
+            let html = match expanded {
                 Some(text) => render(&text),
                 None => secondbrain::render_events(events.map(|(event, _)| event)),
             };
             let body = maud::html! {
                 main {
                     @if let Some((yaml, _)) = header { (properties::panel(&yaml)) }
-                    (maud::PreEscaped(note.html))
+                    (maud::PreEscaped(html))
                 }
-                @if is_get {
-                    @if let Ok(Some(backlinks)) = backlink_section(&reader, &relative) {
-                        (backlinks)
-                    }
+                @if let Ok(Some(backlinks)) = backlink_section(&reader.root, &relative) {
+                    (backlinks)
                 }
             };
             let files = files::tree(&reader, Path::new(""), &relative, None).ok();
-            let mut response = page(&reader, files, body, is_get)?;
-            if is_get {
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            }
+            let mut response = page(&reader, files, body, true)?;
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok::<_, io::Error>(response)
         })
         .await
@@ -319,71 +314,86 @@ async fn read_file(
     Ok(response.into_response())
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "Usage: sb serve [--css <file>]... <repository> [path]\n       sb read [--fields path,url,meta,...] <file-or-directory>";
-    if args.first().is_some_and(|a| a == "--help" || a == "-h") {
-        println!("{usage}");
-        return Ok(());
-    }
-    if args.first().is_some_and(|s| s == "read") {
-        let fields;
-        let path = match args.as_slice() {
-            [_, path] => {
-                fields = document::FIELDS.to_vec();
-                path
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            if err.to_string() == USAGE {
+                eprintln!("{USAGE}");
+            } else {
+                eprintln!("sb: {err}");
             }
-            [_, flag, list, path] if flag == "--fields" => {
-                fields = list
-                    .to_str()
-                    .ok_or("expected UTF-8 field names")?
-                    .split(',')
-                    .collect();
-                if fields.iter().any(|f| !document::FIELDS.contains(f)) {
-                    return Err("unknown sb read field".into());
-                }
-                path
-            }
-            _ => return Err(usage.into()),
-        };
-        let result = document::read(
-            &env::current_dir()?.canonicalize()?,
-            Path::new(path),
-            &fields,
-            io::BufWriter::new(io::stdout().lock()),
-        );
-        return match result {
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            other => Ok(other?),
-        };
-    }
-    if args.first().is_none_or(|arg| arg != "serve") {
-        return Err(usage.into());
-    }
-    let mut positional = Vec::new();
-    let mut extra_styles = Vec::new();
-    let mut args = args.into_iter().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--css" {
-            let path = PathBuf::from(args.next().ok_or("--css requires a file")?);
-            let resolved = path
-                .canonicalize()
-                .map_err(|e| format!("--css {}: {e}", path.display()))?;
-            if !resolved.is_file() {
-                return Err(format!("--css {}: expected a file", path.display()).into());
-            }
-            extra_styles.push(resolved);
-        } else if arg == "--" {
-            positional.extend(args);
-            break;
-        } else {
-            positional.push(arg);
+            ExitCode::FAILURE
         }
     }
-    if !(1..=2).contains(&positional.len()) {
-        return Err(usage.into());
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
+        println!("{USAGE}");
+        return Ok(());
     }
-    serve(positional, extra_styles)
+    match args.first().and_then(|s| s.to_str()) {
+        Some("read") => {
+            let (fields, path) = match args.as_slice() {
+                [_, path] => (document::FIELDS.to_vec(), path),
+                [_, flag, list, path] if flag == "--fields" => {
+                    let fields: Vec<_> = list
+                        .to_str()
+                        .ok_or("expected UTF-8 field names")?
+                        .split(',')
+                        .collect();
+                    if fields.iter().any(|f| !document::FIELDS.contains(f)) {
+                        return Err("unknown sb read field".into());
+                    }
+                    (fields, path)
+                }
+                _ => return Err(USAGE.into()),
+            };
+            let result = document::read(
+                &env::current_dir()?.canonicalize()?,
+                Path::new(path),
+                &fields,
+                io::BufWriter::new(io::stdout().lock()),
+            );
+            match result {
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                other => Ok(other?),
+            }
+        }
+        Some("serve") => {
+            let mut positional = Vec::new();
+            let mut extra_styles = Vec::new();
+            let mut args = args.into_iter().skip(1);
+            while let Some(arg) = args.next() {
+                if arg == "--css" {
+                    let path = PathBuf::from(args.next().ok_or("--css requires a file")?);
+                    let resolved = path
+                        .canonicalize()
+                        .map_err(|e| format!("--css {}: {e}", path.display()))?;
+                    if !resolved.is_file() {
+                        return Err(format!("--css {}: expected a file", path.display()).into());
+                    }
+                    extra_styles.push(resolved);
+                } else if arg == "--" {
+                    positional.extend(args);
+                    break;
+                } else {
+                    positional.push(arg);
+                }
+            }
+            if !(1..=2).contains(&positional.len()) {
+                return Err(USAGE.into());
+            }
+            serve(positional, extra_styles)
+        }
+        _ => Err(USAGE.into()),
+    }
 }
 
 #[tokio::main]
@@ -398,14 +408,13 @@ async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Bo
         .transpose()?
         .unwrap_or(0);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    let site = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
+    let addr = listener.local_addr()?;
     let reader = Arc::new(Reader {
         root: root.clone(),
-        site: site.clone(),
         extra_styles,
     });
-    let mut app = Router::new()
-        .route("/.sb/preview", get(preview_note).with_state(reader.clone()))
+    let app = Router::new()
+        .route("/.sb/preview", get(preview_note))
         .route(
             "/.sb/preview.js",
             get(|| async {
@@ -415,10 +424,7 @@ async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Bo
                 )
             }),
         )
-        .route(
-            "/.sb/search",
-            get(search::results).with_state(reader.clone()),
-        )
+        .route("/.sb/search", get(search::results))
         .route(
             "/.sb/search.js",
             get(|| async {
@@ -438,22 +444,21 @@ async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Bo
             }),
         )
         .route(&format!("{HIGHLIGHT_URL}/{{file}}"), get(highlight_asset))
-        .fallback_service(get(read_file).with_state(reader.clone()));
-    if !reader.extra_styles.is_empty() {
-        app = app.route(
+        .route(
             &format!("{EXTRA_STYLE_URL}/{{index}}"),
-            get(extra_stylesheet).with_state(reader),
-        );
-    }
+            get(extra_stylesheet),
+        )
+        .fallback(get(read_file))
+        .with_state(reader);
     if let Some(relative) = args.get(1).map(Path::new) {
         content_path(&root, relative)?;
-        let url = note_url(&site, relative)?;
+        let url = format!("http://{addr}{}", url_path(relative)?);
         println!("{url}");
-        if let Err(e) = open::that_detached(url.as_str()) {
+        if let Err(e) = open::that_detached(&url) {
             eprintln!("Could not open the browser: {e}");
         }
     } else {
-        println!("{site}");
+        println!("http://{addr}/");
     }
     axum::serve(listener, app).await?;
     Ok(())
@@ -478,14 +483,15 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(root.join("notes")).unwrap();
-        fs::write(root.join("target.md"), "# Target\n\n[目录](#section)").unwrap();
+        fs::write(root.join("target.md"), "# Target\n\n[Section](#section)").unwrap();
         fs::write(root.join("other.md"), "# Other").unwrap();
         fs::write(root.join("example.md"), "```md\n[example](/target.md)\n```").unwrap();
-        let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
-            root: root.canonicalize().unwrap(),
-            site: Url::parse("http://localhost/").unwrap(),
-            extra_styles: Vec::new(),
-        })));
+        let app = Router::new()
+            .fallback(get(read_file))
+            .with_state(Arc::new(Reader {
+                root: root.canonicalize().unwrap(),
+                extra_styles: Vec::new(),
+            }));
         let fetch = |route: &'static str| {
             let app = app.clone();
             async move {
@@ -561,11 +567,12 @@ mod tests {
         ] {
             std::fs::write(styles.join(file), "").unwrap();
         }
-        let app = Router::new().fallback_service(get(read_file).with_state(Arc::new(Reader {
-            root: root.canonicalize().unwrap(),
-            site: Url::parse("http://localhost/").unwrap(),
-            extra_styles: vec![PathBuf::from("first.css"), PathBuf::from("last.css")],
-        })));
+        let app = Router::new()
+            .fallback(get(read_file))
+            .with_state(Arc::new(Reader {
+                root: root.canonicalize().unwrap(),
+                extra_styles: vec![PathBuf::from("first.css"), PathBuf::from("last.css")],
+            }));
         for route in [
             "/",
             "/Article",

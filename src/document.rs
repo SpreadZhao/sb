@@ -23,7 +23,6 @@ pub const FIELDS: &[&str] = &[
     "tasks",
     "todos",
 ];
-static SITE: LazyLock<Url> = LazyLock::new(|| Url::parse("http://localhost/").unwrap());
 static TAG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("span.tag").unwrap());
 static TODO: LazyLock<Selector> = LazyLock::new(|| Selector::parse("span[data-todo]").unwrap());
 
@@ -256,9 +255,12 @@ impl<'a> Document<'a> {
     }
 
     fn todos(&self, base: &Url) -> Vec<Value> {
-        if !self.events.iter().any(|(event, _)| matches!(event,
-            Event::InlineHtml(s) | Event::Html(s) if s.to_ascii_lowercase().contains("data-todo")
-        )) {
+        if !self.events.iter().any(|(event, _)| {
+            matches!(
+                event,
+                Event::InlineHtml(s) | Event::Html(s) if s.to_ascii_lowercase().contains("data-todo")
+            )
+        }) {
             return Vec::new();
         }
         let body = self.events.iter().map(|(event, _)| event.clone());
@@ -282,32 +284,39 @@ impl<'a> Document<'a> {
                 .map(String::from)
                 .collect();
             for element in el.select(&TAG) {
-                let tag = element.text().collect();
-                if !tags.contains(&tag) {
+                let tag: String = element.text().collect();
+                if !tag.is_empty() && !tags.contains(&tag) {
                     tags.push(tag);
                 }
             }
             todos.push(json!({
-                "id": id, "url": &url[url::Position::BeforePath..],
-                "text": el.text().collect::<String>().trim(), "html": el.inner_html(),
+                "id": id,
+                "url": &url[url::Position::BeforePath..],
+                "text": el.text().collect::<String>().trim(),
+                "html": el.inner_html(),
                 "status": attr("data-status").unwrap_or("todo"),
-                "priority": attr("data-priority").and_then(|s| s.parse::<u8>().ok()).filter(|p| *p <= 4),
-                "created": attr("data-created"), "start": attr("data-start"),
-                "scheduled": attr("data-scheduled"), "due": attr("data-due"),
-                "completed": attr("data-completed"), "cancelled": attr("data-cancelled"),
-                "tags": tags, "task_id": attr("data-task-id"), "legacy_id": attr("data-legacy-id"),
-                "depends_on": attr("data-depends-on").unwrap_or("").split_whitespace().collect::<Vec<_>>()
+                "priority": attr("data-priority").and_then(|s| s.parse::<u8>().ok()).filter(|&p| p <= 4),
+                "created": attr("data-created"),
+                "start": attr("data-start"),
+                "scheduled": attr("data-scheduled"),
+                "due": attr("data-due"),
+                "completed": attr("data-completed"),
+                "cancelled": attr("data-cancelled"),
+                "tags": tags,
+                "task_id": attr("data-task-id"),
+                "depends_on": attr("data-depends-on").unwrap_or("").split_whitespace().collect::<Vec<_>>(),
             }));
         }
         todos
     }
 
     pub fn record(&self, relative: &Path, fields: &[&str]) -> Result<Value> {
+        let base = note_url(relative)?;
         let mut record = json!({});
         for &field in fields {
             record[field] = match field {
                 "path" => json!(relative),
-                "url" => json!(note_url(&SITE, relative)?.path()),
+                "url" => json!(base.path()),
                 "source" => json!(self.source),
                 "nodes" => json!(nodes(&self.events)?),
                 "references" if self.references.is_empty() => continue,
@@ -320,18 +329,20 @@ impl<'a> Document<'a> {
                     meta
                 }
                 "tags" => {
-                    let mut markup = String::new();
-                    if self
+                    if !self
                         .events
                         .iter()
                         .any(|(e, _)| matches!(e, Event::Html(_) | Event::InlineHtml(_)))
                     {
+                        json!([])
+                    } else {
+                        let mut markup = String::new();
                         html::push_html(&mut markup, self.events.iter().map(|(e, _)| e.clone()));
+                        json!(tag_names(&Html::parse_fragment(&markup)))
                     }
-                    json!(tag_names(&Html::parse_fragment(&markup)))
                 }
-                "tasks" => json!(self.tasks(&note_url(&SITE, relative)?)),
-                "todos" => json!(self.todos(&note_url(&SITE, relative)?)),
+                "tasks" => json!(self.tasks(&base)),
+                "todos" => json!(self.todos(&base)),
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,

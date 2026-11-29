@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
 };
 use regex::{Regex, RegexBuilder};
-use secondbrain::{content_file, is_note, note_url};
+use secondbrain::{content_file, is_note, url_path};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, sync::Arc};
 use walkdir::WalkDir;
@@ -75,9 +75,7 @@ fn filename_match(path: &str, needle: &str, literal: &Regex) -> Option<(u8, Vec<
             .chars()
             .map(|q| {
                 chars
-                    .find(|(_, c)| {
-                        c.eq_ignore_ascii_case(&q) || c.to_lowercase().eq(q.to_lowercase())
-                    })
+                    .find(|(_, c)| c.to_lowercase().eq(q.to_lowercase()))
                     .map(|(i, _)| offset + i)
             })
             .collect();
@@ -150,7 +148,7 @@ fn scan(reader: &Reader, needle: &str, scope: Scope, literal: &Regex) -> Results
         if name_match.is_none() && text.is_none() {
             continue;
         }
-        let Ok(url) = note_url(&reader.site, relative) else {
+        let Ok(url) = url_path(relative) else {
             continue;
         };
         let (tier, marks) = name_match.unwrap_or((5, Vec::new()));
@@ -164,7 +162,7 @@ fn scan(reader: &Reader, needle: &str, scope: Scope, literal: &Regex) -> Results
             rank,
             Hit {
                 path,
-                url: url.path().to_owned(),
+                url,
                 marks,
                 excerpt: text,
             },
@@ -209,7 +207,7 @@ mod tests {
     #[test]
     fn filename_fuzzy_marks_and_excerpts_preserve_unicode_and_literal_symbols() {
         let literal = Regex::new("(?i)rview").unwrap();
-        let path = "研究🦀/RecyclerView.md";
+        let path = "café🦀/RecyclerView.md";
         let (tier, marks) = filename_match(path, "rview", &literal).unwrap();
         assert_eq!(tier, 2); // The suffix rView is contiguous here.
         assert_eq!(
@@ -220,14 +218,14 @@ mod tests {
             "rView"
         );
         let (tier, _) = filename_match(
-            "研究🦀/ReadVolume.md",
+            "café🦀/ReadVolume.md",
             "rvl",
             &Regex::new("(?i)rvl").unwrap(),
         )
         .unwrap();
         assert_eq!(tier, 4);
         let snip = excerpt(
-            &format!("# Title\n{}a[i]{}", "图".repeat(120), "中".repeat(180)),
+            &format!("# Title\n{}a[i]{}", "é".repeat(120), "λ".repeat(180)),
             &Regex::new(&regex::escape("a[i]")).unwrap(),
         )
         .unwrap();

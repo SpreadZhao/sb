@@ -2,7 +2,7 @@ use super::{Reader, page};
 use axum::response::{Html, IntoResponse, Response};
 use ignore::WalkBuilder;
 use maud::{Markup, html};
-use secondbrain::{content_path, is_note, note_url, request_path};
+use secondbrain::{content_path, is_note, request_path, url_path};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -81,7 +81,7 @@ fn entries(reader: &Reader, relative: &Path) -> io::Result<Vec<Entry>> {
         if !folder && !(target.is_file() && browsable(&path)) {
             continue;
         }
-        let mut href = note_url(&reader.site, &path)?.path().to_owned();
+        let mut href = url_path(&path)?;
         let mut label = name.to_owned();
         if folder {
             href.push('/');
@@ -122,13 +122,13 @@ impl<'a> DirectoryPage<'a> {
         let number = self.number;
         html! {
             @if self.count > 1 {
-                nav class="sb-pages" aria-label="目录分页" {
+                nav class="sb-pages" aria-label="Pagination" {
                     @if number > 1 {
-                        a rel="prev" href=(format!("{href}?page={}", number - 1)) { "上一页" }
+                        a rel="prev" href=(format!("{href}?page={}", number - 1)) { "Previous" }
                     }
                     span { (number) " / " (self.count) }
                     @if number < self.count {
-                        a rel="next" href=(format!("{href}?page={}", number + 1)) { "下一页" }
+                        a rel="next" href=(format!("{href}?page={}", number + 1)) { "Next" }
                     }
                 }
             }
@@ -153,10 +153,10 @@ pub(super) fn tree(
                 .map_or(1, |i| i / PAGE_SIZE + 1)
         });
     let page = DirectoryPage::new(&entries, number);
-    let url = note_url(&reader.site, relative)?;
+    let href = url_path(relative)?;
     Ok(html! {
         div class="sb-branch" {
-            (page.links(url.path()))
+            (page.links(&href))
             ul {
                 @for entry in page.entries {
                     li {
@@ -167,7 +167,7 @@ pub(super) fn tree(
                                 @if open && let Ok(branch) = tree(reader, &entry.path, current, selected) {
                                     (branch)
                                 } @else {
-                                    a class="sb-folder-link" href=(&entry.href) { "打开目录" }
+                                    a class="sb-folder-link" href=(&entry.href) { "Open folder" }
                                 }
                             }
                         } @else {
@@ -176,7 +176,7 @@ pub(super) fn tree(
                     }
                 }
             }
-            (page.links(url.path()))
+            (page.links(&href))
         }
     })
 }
@@ -189,18 +189,15 @@ pub(super) fn listing(reader: &Reader, relative: &Path, options: Options) -> io:
     }
     let entries = entries(reader, relative)?;
     let slice = DirectoryPage::new(&entries, options.page.unwrap_or(1));
-    let url = note_url(&reader.site, relative)?;
-    let parent = relative
-        .parent()
-        .map(|p| note_url(&reader.site, p))
-        .transpose()?;
+    let href = url_path(relative)?;
+    let parent = relative.parent().map(url_path).transpose()?;
     let body = html! {
         main {
             ul {
-                @if let Some(parent) = parent { li { a href=(parent.path()) { "../" } } }
+                @if let Some(parent) = parent { li { a href=(parent) { "../" } } }
                 @for entry in slice.entries { li { a href=(&entry.href) { (&entry.label) } } }
             }
-            (slice.links(url.path()))
+            (slice.links(&href))
         }
     };
     page(
@@ -245,7 +242,6 @@ mod tests {
         }
         let reader = Reader {
             root: root.canonicalize().unwrap(),
-            site: url::Url::parse("http://localhost/").unwrap(),
             extra_styles: vec![],
         };
         let folder = Path::new("posts");
