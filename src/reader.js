@@ -1,5 +1,41 @@
 (() => {
   const toolbar = document.getElementById('sb-toolbar');
+  // A TODO can occur inside a sentence or on a line of its own.
+  const todoStates = {todo: '○ 待办', in_progress: '◐ 进行中', pending: 'Ⅱ 等待中',
+    done: '✓ 已完成', cancelled: '× 已取消'};
+  for (const todo of document.querySelectorAll('main span[data-todo]')) {
+    if (todo.closest('pre, code')) continue;
+    const data = todo.dataset;
+    const status = data.status || 'todo';
+    if (!todo.title) {
+      todo.title = [['创建', data.created], ['开始', data.start], ['计划', data.scheduled],
+        ['截止', data.due], ['任务 ID', data.taskId], ['依赖', data.dependsOn]]
+        .filter(([, value]) => value).map(([name, value]) => name + ' ' + value).join(' · ');
+    }
+    const label = document.createElement('span');
+    label.className = 'todo-status';
+    label.textContent = (todoStates[status] || status) + ' ';
+    todo.prepend(label);
+    if (data.priority != null) {
+      const priority = document.createElement('small');
+      priority.className = 'todo-priority';
+      priority.textContent = 'P' + data.priority;
+      todo.append(' ', priority);
+    }
+    for (const [value, name] of [[data.completed, '完成'], [data.cancelled, '取消']]) {
+      if (!value) continue;
+      const time = document.createElement('time');
+      time.dateTime = value;
+      time.textContent = name + ' ' + value;
+      todo.append(' ', time);
+    }
+    if (status === 'done' && !data.completed) {
+      const missing = document.createElement('small');
+      missing.textContent = '完成时间未记录';
+      todo.append(' ', missing);
+    }
+  }
+
   function updateListToggle(frame) {
     const [list, toggle] = frame.children;
     if (!frame.clientWidth) return;
@@ -185,7 +221,7 @@
 
   let highlightedBlock;
   function highlightFragment() {
-    const anchor = document.querySelector('main a[id]:target');
+    const anchor = document.querySelector('main a[id]:target, main span[data-todo][id]:target');
     const block = anchor && blockAtAnchor(anchor, anchor.closest('main'));
     highlightedBlock?.classList.remove('sb-block-highlight');
     if (block && block === highlightedBlock) void block.offsetWidth; // Restart on a repeat visit.

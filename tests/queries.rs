@@ -54,6 +54,42 @@ fn read_keeps_source_structure_and_scopes_task_html() {
     assert!(bad["meta"].is_null() && bad["diagnostics"].is_array() && bad["nodes"].is_array());
 }
 
+#[test]
+fn todos_keep_completion_dates_and_resolve_links_in_the_source_note() {
+    let note = r#"句中 <span data-todo>稍后处理</span>。
+
+- <span data-todo id="work" data-status="done" data-completed="2026-07-04T15:20:00+08:00" data-priority="0" data-tags="TODO/link" data-depends-on="a b">看[笔记](book.md#part)</span>
+  - [ ] 练习
+
+- <span data-todo data-status="done">旧记录</span>
+
+`<span data-todo>示例</span>`
+
+```html
+<span data-todo>源码</span>
+```
+"#;
+    let record = Document::parse(note)
+        .record(Path::new("notes/log.md"), &["todos", "tasks", "tags"])
+        .unwrap();
+    let todos = record["todos"].as_array().unwrap();
+    assert_eq!(todos.len(), 3);
+    assert_eq!(todos[0]["status"], "todo");
+    assert!(todos[0]["priority"].is_null());
+    assert_eq!(todos[1]["text"], "看笔记");
+    assert_eq!(
+        todos[1]["html"],
+        "看<a href=\"/notes/book.md#part\">笔记</a>"
+    );
+    assert_eq!(todos[1]["completed"], "2026-07-04T15:20:00+08:00");
+    assert_eq!(todos[1]["depends_on"], json!(["a", "b"]));
+    assert_eq!(todos[1]["priority"], 0);
+    assert_eq!(todos[1]["url"], "/notes/log.md#work");
+    assert!(todos[2]["completed"].is_null());
+    assert_eq!(record["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(record["tags"], json!(["TODO", "TODO/link"]));
+}
+
 struct Server {
     child: Child,
     root: PathBuf,

@@ -21,9 +21,11 @@ pub const FIELDS: &[&str] = &[
     "meta",
     "tags",
     "tasks",
+    "todos",
 ];
 static SITE: LazyLock<Url> = LazyLock::new(|| Url::parse("http://localhost/").unwrap());
 static TAG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("span.tag").unwrap());
+static TODO: LazyLock<Selector> = LazyLock::new(|| Selector::parse("span[data-todo]").unwrap());
 
 type Located<'a> = (Event<'a>, Range<usize>);
 
@@ -117,15 +119,31 @@ fn nodes(events: &[Located<'_>]) -> Result<Vec<Node>> {
 }
 
 fn tag_names(fragment: &Html) -> Vec<String> {
+    static TAGGED: LazyLock<Selector> =
+        LazyLock::new(|| Selector::parse("span.tag, span[data-todo]").unwrap());
     let mut seen = BTreeSet::new();
-    fragment
-        .select(&TAG)
-        .map(|element| element.text().collect::<String>())
-        .filter(|name| !name.is_empty() && seen.insert(name.clone()))
-        .collect()
+    let mut tags = Vec::new();
+    for element in fragment.select(&TAGGED) {
+        let names = if element.attr("data-todo").is_some() {
+            element
+                .attr("data-tags")
+                .unwrap_or("TODO")
+                .split_whitespace()
+                .map(String::from)
+                .collect()
+        } else {
+            vec![element.text().collect()]
+        };
+        tags.extend(
+            names
+                .into_iter()
+                .filter(|name| !name.is_empty() && seen.insert(name.clone())),
+        );
+    }
+    tags
 }
 
-fn task_html(body: Vec<Event<'_>>, base: &Url) -> String {
+fn task_html<'a>(body: impl IntoIterator<Item = Event<'a>>, base: &Url) -> String {
     let mut markup = String::new();
     let content = body.into_iter().filter_map(|mut event| {
         match &mut event {
@@ -237,6 +255,53 @@ impl<'a> Document<'a> {
         tasks.into_iter().map(|(_, task)| task).collect()
     }
 
+    fn todos(&self, base: &Url) -> Vec<Value> {
+        if !self.events.iter().any(|(event, _)| matches!(event,
+            Event::InlineHtml(s) | Event::Html(s) if s.to_ascii_lowercase().contains("data-todo")
+        )) {
+            return Vec::new();
+        }
+        let body = self.events.iter().map(|(event, _)| event.clone());
+        let fragment = Html::parse_fragment(&task_html(body, base));
+        let mut todos = Vec::new();
+        for el in fragment.select(&TODO) {
+            if el
+                .ancestors()
+                .filter_map(scraper::ElementRef::wrap)
+                .any(|parent| matches!(parent.value().name(), "code" | "pre" | "template"))
+            {
+                continue;
+            }
+            let attr = |name| el.attr(name);
+            let id = attr("id");
+            let mut url = base.clone();
+            url.set_fragment(id);
+            let mut tags: Vec<String> = attr("data-tags")
+                .unwrap_or("TODO")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            for element in el.select(&TAG) {
+                let tag = element.text().collect();
+                if !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+            }
+            todos.push(json!({
+                "id": id, "url": &url[url::Position::BeforePath..],
+                "text": el.text().collect::<String>().trim(), "html": el.inner_html(),
+                "status": attr("data-status").unwrap_or("todo"),
+                "priority": attr("data-priority").and_then(|s| s.parse::<u8>().ok()).filter(|p| *p <= 4),
+                "created": attr("data-created"), "start": attr("data-start"),
+                "scheduled": attr("data-scheduled"), "due": attr("data-due"),
+                "completed": attr("data-completed"), "cancelled": attr("data-cancelled"),
+                "tags": tags, "task_id": attr("data-task-id"), "legacy_id": attr("data-legacy-id"),
+                "depends_on": attr("data-depends-on").unwrap_or("").split_whitespace().collect::<Vec<_>>()
+            }));
+        }
+        todos
+    }
+
     pub fn record(&self, relative: &Path, fields: &[&str]) -> Result<Value> {
         let mut record = json!({});
         for &field in fields {
@@ -266,6 +331,7 @@ impl<'a> Document<'a> {
                     json!(tag_names(&Html::parse_fragment(&markup)))
                 }
                 "tasks" => json!(self.tasks(&note_url(&SITE, relative)?)),
+                "todos" => json!(self.todos(&note_url(&SITE, relative)?)),
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
