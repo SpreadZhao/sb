@@ -1,5 +1,29 @@
 (() => {
   const toolbar = document.getElementById('sb-toolbar');
+  function updateListToggle(frame) {
+    const [list, toggle] = frame.children;
+    if (!frame.clientWidth) return;
+    // Measure one line using the whole field width, including the space for the arrow.
+    toggle.hidden = true;
+    frame.classList.add('sb-list-measuring');
+    const overflow = list.scrollWidth > list.clientWidth;
+    frame.classList.remove('sb-list-measuring');
+    toggle.hidden = !overflow;
+    if (!overflow) toggle.open = false;
+  }
+
+  const arrays = document.querySelectorAll('.sb-properties .sb-property-array');
+  const listWidths = new WeakMap();
+  const listObserver = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const width = entry.contentRect.width;
+      if (listWidths.get(entry.target) === width) continue;
+      listWidths.set(entry.target, width);
+      updateListToggle(entry.target);
+    }
+  });
+  for (const frame of arrays) listObserver.observe(frame);
+  document.fonts.ready.then(() => arrays.forEach(updateListToggle));
 
   function enableToggle(button, panel) {
     const update = () => button.setAttribute('aria-expanded', String(!panel.hidden));

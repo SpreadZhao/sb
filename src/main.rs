@@ -1,3 +1,4 @@
+mod properties;
 mod query;
 use axum::{
     Router,
@@ -333,16 +334,26 @@ async fn read_file(
     }
     if is_note(&relative) {
         let is_get = request.method() == axum::http::Method::GET;
-        let mut source = tokio::fs::read_to_string(file)
+        let source = tokio::fs::read_to_string(file)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if is_get && source.contains("sb-query") {
-            source = query::expand(root, &source).await;
-        }
+        let expanded = if is_get && source.contains("sb-query") {
+            Some(query::expand(root, &source).await)
+        } else {
+            None
+        };
         return tokio::task::spawn_blocking(move || {
-            let note = render(&source);
+            let mut events = secondbrain::events(&source).into_offset_iter().peekable();
+            let header = document::take_frontmatter(&source, &mut events);
+            let note = match expanded {
+                Some(text) => render(&text),
+                None => secondbrain::render_events(events.map(|(event, _)| event)),
+            };
             let body = maud::html! {
-                main { (maud::PreEscaped(note.html)) }
+                main {
+                    @if let Some((yaml, _)) = header { (properties::panel(&yaml)) }
+                    (maud::PreEscaped(note.html))
+                }
                 @if is_get {
                     @if let Ok(Some(backlinks)) = backlink_section(&reader, &relative) {
                         (backlinks)

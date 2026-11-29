@@ -152,6 +152,40 @@ outside the quote
 }
 
 #[test]
+fn note_properties_render_the_file_header_in_order() {
+    let server = Server::start();
+    let path = server.root.join("index.md");
+    fs::write(&path, "---\nz: \"007\"\ntags: [one, two]\na: {b: '<img>', a: false}\n---\n正文\n\n---\nlater: not a header\n---\n").unwrap();
+    let page = server.request("GET");
+    let main = page
+        .split_once("<main>")
+        .unwrap()
+        .1
+        .split_once("</main>")
+        .unwrap()
+        .0;
+    let keys: Vec<_> = main
+        .split("data-field=\"")
+        .skip(1)
+        .map(|part| part.split('"').next().unwrap())
+        .collect();
+    assert_eq!(keys, ["z", "tags", "a", "b", "a"]);
+    assert!(main.contains(">007<") && main.contains(r#"<span class="tag">two</span>"#));
+    assert!(
+        main.contains("&lt;img&gt;") && main.contains(">false<") && main.contains("<p>正文</p>")
+    );
+
+    fs::write(&path, "---\nbad: [\n---\n正文").unwrap();
+    assert!(server.request("GET").contains("<pre>bad: [\n</pre>"));
+    fs::write(
+        &path,
+        "```sb-query\nprintf '%s\\n' '---' 'from_query: true' '---' '正文'\n```",
+    )
+    .unwrap();
+    assert!(!server.request("GET").contains(r#"data-field="from_query""#));
+}
+
+#[test]
 fn query_pages_see_current_files_and_render_generated_fences_once() {
     let server = Server::start();
     assert!(server.request("HEAD").starts_with("HTTP/1.0 200"));

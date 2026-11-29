@@ -17,6 +17,10 @@ sb serve /path/to/notes '实验/媒体.md'
 
 阅读器按请求读取文件。Markdown 使用 pulldown-cmark 的 YAML 风格元数据选项，保留各块文本并通过库接口提供。浏览器按普通 URL 规则处理正文链接，渲染受信任笔记中的原生 HTML。附件通过其工作区路径提供，包括本机已有内容的 git-annex 附件。
 
+正文和 YAML 字符串中的 HTTP、HTTPS 网址可直接点击，也可以用 `[显示文字](地址)` 指定链接文字。YAML 列表项和嵌套字段同样支持链接。
+
+笔记开头的 YAML 字段按原顺序显示在正文上方。服务端生成 HTML，`tags` 使用标签样式。列表默认显示一行，放不下时可点击行末的 🔻 展开，再点收起。嵌套对象可单独展开。文件头无法解析为字段表时，可以展开查看 YAML 原文。仓库样式表可按字段名定制外观，例如 `.sb-properties [data-field="status"] > dd { font-weight: 600; }`。
+
 有其他笔记通过 Markdown 链接引用当前笔记时，页面在正文下方单独显示 Backlinks，用横线分隔。打开或刷新笔记页面时，阅读器从仓库原文重新计算结果。
 
 开发者可在此工程运行 `nix develop` 进入 NAW 环境，再运行 `cargo test --locked`。

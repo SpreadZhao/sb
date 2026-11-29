@@ -27,6 +27,27 @@ static TAG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("span.tag").un
 
 type Located<'a> = (Event<'a>, Range<usize>);
 
+/// Consume the file's YAML header, leaving the first body event in the iterator.
+pub fn take_frontmatter<'a>(
+    source: &str,
+    events: &mut std::iter::Peekable<impl Iterator<Item = Located<'a>>>,
+) -> Option<(String, Range<usize>)> {
+    let (Event::Start(Tag::MetadataBlock(kind)), range) = events.peek()? else {
+        return None;
+    };
+    if !source[..range.start]
+        .trim_start_matches('\u{feff}')
+        .is_empty()
+    {
+        return None;
+    }
+    let end = TagEnd::MetadataBlock(*kind);
+    let range = range.clone();
+    events.next();
+    let yaml = crate::block_text(&mut events.map(|(event, _)| event), end);
+    Some((yaml, range))
+}
+
 pub struct Document<'a> {
     source: &'a str,
     pub events: Vec<Located<'a>>,
@@ -153,23 +174,11 @@ impl<'a> Document<'a> {
     }
 
     fn frontmatter(&self) -> (Value, Vec<Value>) {
-        let Some((Event::Start(Tag::MetadataBlock(_)), range)) = self.events.first() else {
+        let Some((yaml, range)) =
+            take_frontmatter(self.source, &mut self.events.iter().cloned().peekable())
+        else {
             return (json!({}), Vec::new());
         };
-        if !self.source[..range.start]
-            .trim_start_matches('\u{feff}')
-            .is_empty()
-        {
-            return (json!({}), Vec::new());
-        }
-        let mut yaml = String::new();
-        for (event, _) in self.events.iter().skip(1) {
-            match event {
-                Event::Text(text) => yaml.push_str(text),
-                Event::End(TagEnd::MetadataBlock(_)) => break,
-                _ => {}
-            }
-        }
         if yaml.trim().is_empty() {
             return (json!({}), Vec::new());
         }

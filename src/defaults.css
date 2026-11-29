@@ -84,6 +84,58 @@
   }
 
   .sb-reader main > :first-child { margin-block-start: 0; }
+
+  .sb-properties {
+    border-block: 1px solid var(--sb-content-rule);
+    padding-block: .45rem;
+    font-size: .9em;
+  }
+  .sb-properties [data-field] {
+    display: grid;
+    grid-template-columns: minmax(0, min(30%, 10rem)) minmax(0, 1fr);
+    gap: .75rem;
+    padding-block: .2rem;
+    align-items: baseline;
+  }
+  .sb-properties dt { color: var(--sb-content-muted); }
+  .sb-properties dd { margin: 0; min-width: 0; }
+  .sb-property-text { white-space: pre-wrap; }
+  .sb-reader main .sb-properties :is(dl, ul, details) { margin: 0; }
+  .sb-properties dl { padding-inline-start: .75rem; border-inline-start: 1px solid var(--sb-content-rule); }
+  .sb-reader main .sb-property-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .15rem .65rem;
+    padding: 0;
+    list-style: none;
+  }
+  .sb-reader main .sb-property-list > li { margin: 0; max-width: 100%; }
+  .sb-property-array {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    min-width: 0;
+  }
+  .sb-reader main .sb-property-array:not(:has(> details[open])) > ul,
+  .sb-reader main .sb-property-array.sb-list-measuring > ul {
+    flex-wrap: nowrap;
+    overflow: clip;
+  }
+  :is(.sb-property-array:not(:has(> details[open])), .sb-list-measuring) > ul > li {
+    flex: none;
+    white-space: nowrap;
+  }
+  :is(.sb-property-array:not(:has(> details[open])), .sb-list-measuring) > ul > li > :is(.sb-property-text, .tag) {
+    white-space: nowrap;
+  }
+  .sb-list-toggle > summary {
+    padding-inline: .35em;
+    list-style: none;
+    cursor: pointer;
+  }
+  .sb-list-toggle > summary::-webkit-details-marker { display: none; }
+  .sb-list-toggle[open] > summary { transform: rotate(180deg); }
   .sb-reader main :is(h1, h2) {
     padding-block-end: .35em;
     border-block-end: 1px solid var(--sb-content-rule);
