@@ -91,6 +91,60 @@
   const files = document.getElementById('sb-files');
   if (files) {
     enableToggle(document.getElementById('sb-files-toggle'), files);
+    function fitFiles() {
+      const rect = files.getBoundingClientRect();
+      if (!rect.width) return;
+      // The available viewport space is measured after any repository CSS zoom.
+      const zoom = files.currentCSSZoom || rect.width / files.offsetWidth;
+      const viewport = window.visualViewport;
+      const top = viewport?.offsetTop || 0;
+      const bottom = top + (viewport?.height ?? window.innerHeight);
+      const height = Math.max(0, bottom - Math.max(top, rect.top)) / zoom;
+      files.style.setProperty('--sb-files-visible-height', height + 'px');
+    }
+    fitFiles();
+    window.addEventListener('resize', fitFiles);
+    window.addEventListener('scroll', fitFiles, {passive: true});
+    window.visualViewport?.addEventListener('resize', fitFiles);
+    window.visualViewport?.addEventListener('scroll', fitFiles);
+    document.getElementById('sb-files-toggle').addEventListener('click', fitFiles);
+    const sizeObserver = new ResizeObserver(fitFiles);
+    sizeObserver.observe(toolbar);
+    async function loadBranch(target, link, paging = false) {
+      if (target.hasAttribute('aria-busy')) return;
+      target.setAttribute('aria-busy', 'true');
+      try {
+        const url = new URL(link.href);
+        url.searchParams.set('view', 'tree');
+        url.searchParams.set('current', location.pathname);
+        const response = await fetch(url, {cache: 'no-store'});
+        if (!response.ok) throw new Error('Directory unavailable');
+        const template = document.createElement('template');
+        template.innerHTML = await response.text();
+        const branch = template.content.firstElementChild;
+        if (!branch?.matches('.sb-branch')) throw new Error('Directory unavailable');
+        const moveFocus = paging && target.contains(document.activeElement);
+        target.replaceWith(branch);
+        if (moveFocus) branch.querySelector('li summary, li a')?.focus();
+      } catch {
+        // Folder links also work without JavaScript or when a branch cannot load.
+        if (paging) location.assign(link.href);
+      } finally {
+        target.removeAttribute('aria-busy');
+      }
+    }
+    files.addEventListener('toggle', event => {
+      const folder = event.target;
+      if (!folder.open) return;
+      const link = folder.querySelector(':scope > .sb-folder-link');
+      if (link) loadBranch(link, link);
+    }, true);
+    files.addEventListener('click', event => {
+      const link = event.target.closest('.sb-pages a');
+      if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      loadBranch(link.closest('.sb-branch'), link, true);
+    });
     const current = files.querySelector('[aria-current="page"]');
     if (current) {
       requestAnimationFrame(() => {

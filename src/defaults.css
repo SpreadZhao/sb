@@ -43,6 +43,7 @@
 
   #sb-files {
     grid-column: files;
+    max-height: calc(var(--sb-files-visible-height, 100vh) - .5rem);
     border-inline-end: 1px solid GrayText;
     padding-inline-end: .75rem;
   }
@@ -57,6 +58,8 @@
   #sb-files li:has(> details) { list-style: none; }
   #sb-files summary { cursor: pointer; }
   #sb-files [aria-current="page"] { font-weight: bold; }
+  .sb-pages { display: flex; align-items: baseline; flex-wrap: wrap; gap: .5em; }
+  #sb-files .sb-pages { margin: .25rem 0 .75rem 1.25rem; font-size: .875em; }
   #sb-outline ul { padding-inline-start: 1.25rem; }
   #sb-outline li { margin-inline-start: calc(.75rem * var(--sb-outline-depth)); }
 
@@ -378,6 +381,7 @@
       border-block-end: 1px solid GrayText;
       margin-block-end: 1rem;
     }
+    #sb-files { max-height: min(35vh, calc(var(--sb-files-visible-height, 100vh) - .5rem)); }
   }
 }
 

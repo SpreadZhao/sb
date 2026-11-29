@@ -1,3 +1,4 @@
+mod files;
 mod properties;
 mod query;
 mod search;
@@ -115,12 +116,11 @@ fn stylesheets(root: &Path) -> io::Result<Vec<String>> {
 
 fn page(
     reader: &Reader,
-    relative: &Path,
+    files: Option<maud::Markup>,
     body: maud::Markup,
     outline: bool,
 ) -> io::Result<Response> {
     let styles = stylesheets(&reader.root)?;
-    let files = file_tree(reader, relative, Path::new(""), &reader.root).ok();
     let has_files = files.is_some();
     let has_code = outline && body.0.contains("<pre");
     let document = maud::html! {
@@ -169,102 +169,6 @@ fn page(
         }
     };
     Ok(Html(document.into_string()).into_response())
-}
-
-struct DirectoryEntry {
-    label: String,
-    path: PathBuf,
-    href: String,
-    is_dir: bool,
-    directory: Option<PathBuf>,
-}
-
-fn directory_entries(
-    reader: &Reader,
-    relative: &Path,
-    directory: &Path,
-) -> io::Result<Vec<DirectoryEntry>> {
-    let mut entries = Vec::new();
-    for entry in directory.read_dir()? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let child = relative.join(&name);
-        let Ok(resolved) = content_path(&reader.root, &child) else {
-            continue;
-        };
-        let Ok(metadata) = resolved.metadata() else {
-            continue;
-        };
-        let Some(label) = name.to_str() else { continue };
-        let mut href = note_url(&reader.site, &child)?.path().to_owned();
-        let mut label = label.to_owned();
-        let is_dir = metadata.is_dir();
-        if is_dir {
-            href.push('/');
-            label.push('/');
-        } else if !metadata.is_file() {
-            continue;
-        }
-        // Keep directory aliases clickable without recursing through symlink cycles.
-        let directory =
-            (is_dir && entry.file_type().is_ok_and(|kind| kind.is_dir())).then_some(resolved);
-        entries.push(DirectoryEntry {
-            label,
-            path: child,
-            href,
-            is_dir,
-            directory,
-        });
-    }
-    Ok(entries)
-}
-
-fn file_tree(
-    reader: &Reader,
-    current: &Path,
-    relative: &Path,
-    directory: &Path,
-) -> io::Result<maud::Markup> {
-    let mut entries = directory_entries(reader, relative, directory)?;
-    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.label.cmp(&b.label)));
-    Ok(maud::html! {
-        ul {
-            @for entry in entries {
-                li {
-                    @let children = entry.directory.as_ref()
-                        .and_then(|dir| file_tree(reader, current, &entry.path, dir).ok());
-                    @if let Some(children) = children {
-                        details open[current.starts_with(&entry.path)] {
-                            summary { (entry.label) }
-                            (children)
-                        }
-                    } @else {
-                        a href=(entry.href) aria-current=[(entry.path == current).then_some("page")] {
-                            (entry.label)
-                        }
-                    }
-                }
-            }
-        }
-    })
-}
-
-fn directory_listing(reader: &Reader, relative: &Path, directory: &Path) -> io::Result<Response> {
-    let mut entries = directory_entries(reader, relative, directory)?;
-    entries.sort_by(|a, b| a.label.cmp(&b.label));
-    let parent = relative
-        .parent()
-        .map(|p| note_url(&reader.site, p))
-        .transpose()?;
-    let listing = maud::html! {
-        main {
-            ul {
-                @if let Some(parent) = parent { li { a href=(parent.path()) { "../" } } }
-                @for entry in entries { li { a href=(entry.href) { (entry.label) } } }
-            }
-        }
-    };
-    page(reader, relative, listing, false)
 }
 
 async fn extra_stylesheet(
@@ -350,7 +254,9 @@ async fn read_file(
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     })?;
     if file.is_dir() {
-        return tokio::task::spawn_blocking(move || directory_listing(&reader, &relative, &file))
+        let Query(options) = Query::<files::Options>::try_from_uri(request.uri())
+            .map_err(|_| StatusCode::BAD_REQUEST)?;
+        return tokio::task::spawn_blocking(move || files::listing(&reader, &relative, options))
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
@@ -386,7 +292,8 @@ async fn read_file(
                     }
                 }
             };
-            let mut response = page(&reader, &relative, body, is_get)?;
+            let files = files::tree(&reader, Path::new(""), &relative, None).ok();
+            let mut response = page(&reader, files, body, is_get)?;
             if is_get {
                 response
                     .headers_mut()
@@ -719,6 +626,7 @@ mod tests {
         std::fs::rename(nested, &moved).unwrap();
         std::fs::copy(&moved, root.join("Article/resources/copied.md")).unwrap();
         let response = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/Article/a%20%26%20%231.md")
@@ -732,7 +640,24 @@ mod tests {
             .unwrap();
         let updated = std::str::from_utf8(&bytes).unwrap();
         assert!(updated.contains("href=\"/Article/moved.md\""));
-        assert!(updated.contains("href=\"/Article/resources/copied.md\""));
+        assert!(!updated.contains("copied.md"));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/Article/resources/?view=tree")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let children = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&children)
+                .unwrap()
+                .contains("href=\"/Article/resources/copied.md\"")
+        );
         assert!(!updated.contains("nested.md"));
         std::fs::remove_dir_all(root).unwrap();
     }
