@@ -6,6 +6,28 @@ use std::{
 use url::Url;
 
 #[test]
+fn links_in_note_text_and_properties_preserve_literal_contexts() {
+    use secondbrain::links::property_text;
+    let prose = "见https://example.org/page?q=1&b=2。另见[另一篇](other.md#part)。";
+    for html in [render(prose).html, property_text(prose).into_string()] {
+        assert!(html.contains(r#"<a href="https://example.org/page?q=1&amp;b=2">https://example.org/page?q=1&amp;b=2</a>。"#), "{html}");
+        assert!(html.contains(r#"<a href="other.md#part">另一篇</a>"#));
+    }
+    let sample = "已有 [https://example.org](other.md) 和 <a href='other.md'>https://example.org</a>\n\n`https://example.org`\n\n```text\nhttps://example.org\n```";
+    assert_eq!(render(sample).html.matches("<a href=").count(), 2);
+    assert!(
+        !property_text("<img src=x onerror=oops>")
+            .into_string()
+            .contains("<img")
+    );
+    assert!(
+        !property_text("[link](javascript:alert(1))")
+            .into_string()
+            .contains("<a ")
+    );
+}
+
+#[test]
 fn metadata_is_ordered_raw_text_and_html_is_kept() {
     let source = "---\nx: 1\n---\n\n文字\n\n---\nx: [2, 3]\n---\n\n<video controls></video>";
     let note = render(source);

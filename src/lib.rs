@@ -1,5 +1,6 @@
 //! CommonMark notes and the in-memory reverse link index.
 pub mod document;
+pub mod links;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use math_core::{LatexToMathML, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
@@ -60,7 +61,9 @@ pub fn render(source: &str) -> RenderedNote {
 }
 
 /// Render an existing event stream with the reader's YAML, math and diagram handling.
-pub fn render_events<'a>(mut input: impl Iterator<Item = Event<'a>>) -> RenderedNote {
+pub fn render_events<'a>(input: impl Iterator<Item = Event<'a>>) -> RenderedNote {
+    let mut input = pulldown_cmark::TextMergeStream::new(input);
+    let mut literal_depth = 0usize;
     let mut metadata = Vec::new();
     let converter = LatexToMathML::default();
     let stream = std::iter::from_fn(|| {
@@ -87,6 +90,38 @@ pub fn render_events<'a>(mut input: impl Iterator<Item = Event<'a>>) -> Rendered
                         Err(_) => event,
                     }
                 }
+                Event::Start(Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_)) => {
+                    literal_depth += 1;
+                    event
+                }
+                Event::End(TagEnd::Link | TagEnd::Image | TagEnd::CodeBlock) => {
+                    literal_depth = literal_depth.saturating_sub(1);
+                    event
+                }
+                Event::InlineHtml(ref raw) => {
+                    // Inline HTML tags and their text arrive as separate Markdown events.
+                    let tag = raw.trim_start_matches('<');
+                    let name = tag
+                        .trim_start_matches('/')
+                        .split([' ', '\t', '\n', '\r', '>', '/'])
+                        .next()
+                        .unwrap_or("");
+                    if ["a", "code", "pre", "kbd", "script", "style", "textarea"]
+                        .iter()
+                        .any(|s| name.eq_ignore_ascii_case(s))
+                    {
+                        if tag.starts_with('/') {
+                            literal_depth = literal_depth.saturating_sub(1);
+                        } else if !tag.ends_with("/>") {
+                            literal_depth += 1;
+                        }
+                    }
+                    event
+                }
+                Event::Text(ref s) if literal_depth == 0 => match links::web_links(s) {
+                    Some(markup) => Event::InlineHtml(markup.into_string().into()),
+                    None => event,
+                },
                 other => other,
             };
             return Some(output);
