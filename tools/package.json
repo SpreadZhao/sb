@@ -1,0 +1,7 @@
+{
+  "name": "sb-build-assets",
+  "private": true,
+  "dependencies": {
+    "@highlightjs/cdn-assets": "11.12.0"
+  }
+}

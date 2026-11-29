@@ -243,6 +243,12 @@
     line-height: 1.5;
   }
 
+  .sb-reader main pre > code.hljs {
+    padding: 0;
+    background: transparent;
+    overflow: visible;
+  }
+
   .sb-reader main blockquote[class*="markdown-alert-"] {
     --sb-alert-color: #0969da;
     --sb-alert-title: "Note";

@@ -22,6 +22,54 @@ use url::Url;
 
 const STYLE_DIR: &str = ".sb/css";
 const EXTRA_STYLE_URL: &str = "/.sb/cli-css";
+const HIGHLIGHT_URL: &str = concat!("/.sb/highlight/", env!("SB_HIGHLIGHT_VERSION"));
+
+macro_rules! highlight_dist {
+    ($file:literal) => {
+        include_str!(concat!(
+            env!("OUT_DIR"),
+            "/node_modules/@highlightjs/cdn-assets/",
+            $file
+        ))
+    };
+}
+
+async fn highlight_asset(
+    RoutePath(file): RoutePath<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let file = file.as_str();
+    let (mime, content) = match file {
+        "LICENSE" => ("text/plain", highlight_dist!("LICENSE")),
+        "github.css" => (
+            "text/css",
+            concat!(
+                "@layer sb-defaults {",
+                highlight_dist!("styles/github.min.css"),
+                "}"
+            ),
+        ),
+        "reader.js" => ("text/javascript", include_str!("highlight.js")),
+        "catalog.js" => (
+            "text/javascript",
+            include_str!(concat!(env!("OUT_DIR"), "/catalog.js")),
+        ),
+        "core.min.js" => ("text/javascript", highlight_dist!("es/core.min.js")),
+        _ => (
+            "text/javascript",
+            include!(concat!(env!("OUT_DIR"), "/modules.rs")).ok_or(StatusCode::NOT_FOUND)?,
+        ),
+    };
+    let cache = if file == "reader.js" {
+        "no-cache"
+    } else {
+        "max-age=31536000, immutable"
+    };
+    Ok((
+        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache)],
+        content,
+    ))
+}
+
 struct Reader {
     root: PathBuf,
     site: Url,
@@ -72,6 +120,7 @@ fn page(
     let styles = stylesheets(&reader.root)?;
     let files = file_tree(reader, relative, Path::new(""), &reader.root).ok();
     let has_files = files.is_some();
+    let has_code = outline && body.0.contains("<pre");
     let document = maud::html! {
         (maud::DOCTYPE)
         html {
@@ -79,6 +128,10 @@ fn page(
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 style { (maud::PreEscaped(include_str!("defaults.css"))) }
+                @if has_code {
+                    link rel="stylesheet" href=(format!("{HIGHLIGHT_URL}/github.css"));
+                    script type="module" src=(format!("{HIGHLIGHT_URL}/reader.js")) {}
+                }
                 @for href in styles { link rel="stylesheet" href=(href); }
                 @for index in 0..reader.extra_styles.len() {
                     link rel="stylesheet" href=(format!("{EXTRA_STYLE_URL}/{index}"));
@@ -407,7 +460,9 @@ async fn serve(args: Vec<OsString>, extra_styles: Vec<PathBuf>) -> Result<(), Bo
         site: site.clone(),
         extra_styles,
     });
-    let mut app = Router::new().fallback_service(get(read_file).with_state(reader.clone()));
+    let mut app = Router::new()
+        .route(&format!("{HIGHLIGHT_URL}/{{file}}"), get(highlight_asset))
+        .fallback_service(get(read_file).with_state(reader.clone()));
     if !reader.extra_styles.is_empty() {
         app = app.route(
             &format!("{EXTRA_STYLE_URL}/{{index}}"),

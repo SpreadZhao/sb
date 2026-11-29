@@ -1,11 +1,13 @@
 # secondbrain
 
-本地 CommonMark 笔记阅读器。使用稳定版 Rust，在笔记仓库之外运行。克隆本仓库后，运行以下命令安装并打开一篇笔记。
+本地 CommonMark 笔记阅读器。源码构建需要稳定版 Rust、Node.js 和 npm，`nix develop` 已包含这些工具。克隆本仓库后，运行以下命令安装并打开一篇笔记。
 
 ```sh
 cargo install --path . --locked
 sb serve /path/to/notes '实验/媒体.md'
 ```
+
+首次构建会按 `tools/package-lock.json` 下载并校验 Highlight.js 官方发布包，将主题、语言规则和许可证嵌入 `sb`。后续构建复用 npm 缓存。Cargo 和 npm 依赖均已缓存时，可用 `npm_config_offline=true cargo install --path . --locked --offline` 离线安装。运行 `sb` 只需已编译的可执行文件。
 
 第一个参数是笔记仓库，第二个路径相对于仓库根目录。指定笔记或目录时会打开系统浏览器。只传仓库时会打印本机地址，打开它即可从根目录逐级浏览。目录按请求列出文件和子目录，点击 Markdown 文件即可阅读。默认使用系统分配的端口，也可以用环境变量 `SECONDBRAIN_PORT` 指定端口。按 Ctrl-C 退出。
 
@@ -20,6 +22,8 @@ sb serve /path/to/notes '实验/媒体.md'
 开发者可在此工程运行 `nix develop` 进入 NAW 环境，再运行 `cargo test --locked`。
 
 笔记可以直接写 Markdown 管道表格、行内公式 `$...$`、独立公式 `$$...$$` 和标记为 `mermaid` 的围栏代码块。服务端在每次请求时生成表格、MathML 和嵌入页面的 SVG。无法转换的公式或图表以源码显示。编辑后刷新页面即可。
+
+给代码围栏标上语言名（如 `java`、`xml`、`ini`、`properties`），浏览器会按需加载随阅读器分发的 Highlight.js 官方语法和 GitHub 主题，离线也可着色。支持库内置的语言及其别名。未标注语言、纯文本和未知格式按原文显示。
 
 正文支持 GFM 提示块（NOTE、TIP、IMPORTANT、WARNING、CAUTION）、只读复选框、删除线和脚注。上下标可使用公式（如 `$m^2$`）或 HTML（如 `H<sub>2</sub>O`）。独立的 `~2~` 会按删除线渲染。
 
