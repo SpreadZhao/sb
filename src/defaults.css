@@ -102,6 +102,15 @@
     text-underline-offset: .15em;
   }
 
+  .sb-reader main a[id] { scroll-margin-block-start: 1.5rem; }
+  .sb-block-highlight { animation: sb-block-arrival 360ms steps(2, jump-none) 3; }
+  @keyframes sb-block-arrival {
+    from { background-color: rgb(250 204 21 / 34%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sb-block-highlight { animation: sb-block-arrival 1.5s step-end; }
+  }
+
   .sb-reader main :is(ul, ol) { padding-inline-start: 1.8rem; }
   .sb-reader main li + li { margin-block-start: .2em; }
   .sb-reader main li > :is(ul, ol) { margin-block: .2em 0; }

@@ -139,6 +139,53 @@
     });
   }
 
+  const headingSelector = 'h1,h2,h3,h4,h5,h6';
+
+  function blockAtAnchor(anchor, root) {
+    const heading = anchor.closest(headingSelector);
+    if (heading) return heading;
+    const item = anchor.closest('li');
+    let block = anchor.closest('p, li, th, td, pre, figcaption') || anchor;
+    if (item && block.textContent.trim()) return item;
+    while (block && block !== root) {
+      if (!block.closest('[hidden],script,style') && (block.textContent.trim() ||
+          block.matches('img, svg, video, hr, input') || block.querySelector('img, svg, video, input, hr'))) {
+        return block.matches('ul, ol') ? block.querySelector('li') : block;
+      }
+      // Standalone anchors may be wrapped in consecutive empty paragraphs.
+      while (!block.nextElementSibling && block.parentNode !== root) block = block.parentElement;
+      block = block.nextElementSibling;
+    }
+    return null;
+  }
+
+  let highlightedBlock;
+  function highlightFragment() {
+    const anchor = document.querySelector('main a[id]:target');
+    const block = anchor && blockAtAnchor(anchor, anchor.closest('main'));
+    highlightedBlock?.classList.remove('sb-block-highlight');
+    if (block && block === highlightedBlock) void block.offsetWidth; // Restart on a repeat visit.
+    highlightedBlock = block;
+    if (!block) return;
+    block.classList.add('sb-block-highlight');
+    // For a block taller than the viewport, keep the linked line in view.
+    const target = block.getBoundingClientRect().height > window.innerHeight ? anchor : block;
+    target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  }
+  // Apply the alignment after native fragment navigation and scroll restoration.
+  const afterNavigation = () => requestAnimationFrame(highlightFragment);
+  window.addEventListener('pageshow', afterNavigation);
+  window.addEventListener('hashchange', afterNavigation);
+  document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || !location.hash) return;
+    const link = event.target.closest('a[href]');
+    if (link?.href === location.href && (!link.target || link.target === '_self') && !link.hasAttribute('download')) {
+      // Navigating to the current fragment does not fire hashchange.
+      afterNavigation();
+    }
+  });
+
   const outline = document.getElementById('sb-outline');
   if (!outline) return;
 
