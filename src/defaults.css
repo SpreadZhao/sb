@@ -178,6 +178,38 @@
     vertical-align: middle;
   }
 
+  .sb-reader main span[data-todo] {
+    background: var(--sb-content-tint);
+    border-radius: .3em;
+    padding: .08em .35em;
+    box-decoration-break: clone;
+  }
+  .sb-reader main :is(.todo-status, .todo-priority, span[data-todo] time, .todo-results time) {
+    font-size: .82em;
+    color: var(--sb-content-muted);
+  }
+  .sb-reader main .todo-priority {
+    font-family: ui-monospace, monospace;
+    background: var(--sb-content-tint);
+    border-radius: .25em;
+    padding: .06em .35em;
+    white-space: nowrap;
+  }
+  .sb-reader main [data-priority="0"] .todo-priority { color: light-dark(#993e2c, #ffb39d); }
+  .sb-reader main [data-status="in_progress"] .todo-status { color: light-dark(#276444, #a4dfb6); }
+  .sb-reader main .todo-results { list-style: none; padding: 0; }
+  .sb-reader main .todo-results > li { border-bottom: 1px solid var(--sb-content-rule); }
+  .sb-reader main .todo-results a.todo-origin {
+    display: block;
+    padding: .4em .25em;
+    color: inherit;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .sb-reader main .todo-results a.todo-origin:is(:hover, :focus-visible) { background: var(--sb-content-tint); }
+  .sb-reader main .todo-results a.todo-origin:is(:hover, :focus-visible) .todo-title { text-decoration: underline; }
+  .sb-reader main .todo-results .todo-meta { display: block; color: var(--sb-content-muted); }
+
   .sb-reader main blockquote {
     margin-inline: 0;
     padding-inline: .9rem;
@@ -219,9 +251,13 @@
     color: var(--sb-content-muted);
   }
 
-  .sb-reader main :is(img, video, svg) { max-width: 100%; }
+  .sb-reader main :is(video, svg) { max-width: 100%; }
   .sb-reader main :is(img, video) { height: auto; }
-  .sb-reader main img { vertical-align: middle; }
+  .sb-reader main img {
+    max-width: min(100%, 960px);
+    max-height: 80svh;
+    vertical-align: middle;
+  }
   .sb-reader main img.align-center { display: block; margin-inline: auto; }
   .sb-reader main img.align-right { display: block; margin-inline-start: auto; }
   .sb-reader main img[aria-haspopup="dialog"] { cursor: zoom-in; }
@@ -290,6 +326,7 @@
   }
 
   .sb-reader main pre {
+    tab-size: 4;
     overflow: auto;
     padding: .85rem 1rem;
     border-radius: .375rem;
