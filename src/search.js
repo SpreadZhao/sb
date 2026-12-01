@@ -46,10 +46,16 @@ function resultRow(hit, index) {
     const excerpt = document.createElement('span');
     excerpt.className = 'sb-search-excerpt';
     const number = document.createElement('small');
-    number.textContent = 'L' + line;
+    const field = hit.kind === 'yaml' ? hit.field : null;
+    number.textContent = field ? 'YAML ' + field.reduce((path, key) => {
+      if (typeof key === 'number') return path + '[' + key + ']';
+      return path ? path + '.' + key : key;
+    }, '') : 'L' + line;
     excerpt.append(number, before, marked(matched), after);
     row.append(excerpt);
-    row.hash = new URLSearchParams({'sb-find': matched, before, after}).toString();
+    const params = new URLSearchParams({'sb-find': matched, before, after});
+    if (field) params.set('field', JSON.stringify(field));
+    row.hash = params.toString();
   }
   return row;
 }
@@ -61,19 +67,14 @@ function createSearch() {
   document.head.append(css);
   const box = document.createElement('dialog');
   box.id = 'sb-search';
-  box.setAttribute('aria-label', 'Search files and content');
+  box.setAttribute('aria-label', 'Search files, properties and content');
   box.innerHTML = `
     <div class="sb-search-bar">
-      <input type="text" role="combobox" aria-label="Search files and content" placeholder="Search files and content…"
+      <input type="text" role="combobox" aria-label="Search files, properties and content" placeholder="Search files, properties and content…"
         aria-autocomplete="list" aria-controls="sb-search-results" aria-expanded="true"
         maxlength="256" spellcheck="false" autocomplete="off">
       <button type="button" class="sb-search-close" aria-label="Close search">×</button>
     </div>
-    <fieldset class="sb-search-scopes" aria-label="Search scope">
-      <label><input type="radio" name="sb-scope" value="all" checked>All</label>
-      <label><input type="radio" name="sb-scope" value="files">File names</label>
-      <label><input type="radio" name="sb-scope" value="content">Content</label>
-    </fieldset>
     <div id="sb-search-results" role="listbox" aria-label="Search results"></div>
     <footer><span role="status" aria-live="polite"></span><span aria-hidden="true">↑ ↓ select · Enter open</span></footer>`;
   document.body.append(box);
@@ -106,10 +107,9 @@ function createSearch() {
     if (!q) return;
     const controller = new AbortController();
     request = controller;
-    const scope = box.querySelector(':checked').value;
     timer = setTimeout(async () => {
       try {
-        const res = await fetch('/.sb/search?' + new URLSearchParams({q, scope}),
+        const res = await fetch('/.sb/search?' + new URLSearchParams({q}),
           {signal: controller.signal, cache: 'no-store'});
         if (!res.ok) throw new Error('search failed');
         const {total, hits} = await res.json();
@@ -125,7 +125,6 @@ function createSearch() {
   }
   input.addEventListener('input', event => { if (!event.isComposing) update(); else cancel(); });
   input.addEventListener('compositionend', update);
-  box.querySelector('fieldset').addEventListener('change', () => { input.focus(); update(); });
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -163,6 +162,35 @@ export function openSearch() {
   showDialog();
 }
 
+function highlightBlock(block) {
+  for (let el = block; el; el = el.parentElement) {
+    if (el.tagName === 'DETAILS') el.open = true;
+    if (el.classList.contains('sb-property-array')) el.querySelector(':scope > details').open = true;
+  }
+  block.classList.remove('sb-block-highlight');
+  void block.offsetWidth;
+  block.classList.add('sb-block-highlight');
+  block.scrollIntoView({block: 'center', behavior: 'instant'});
+}
+
+function propertyBlock(main, field) {
+  const panel = main.querySelector(':scope > .sb-properties');
+  if (!panel || !Array.isArray(field)) return null;
+  // Valid non-mapping headers are displayed in the raw YAML panel.
+  if (panel.tagName === 'DETAILS') return panel.querySelector('pre');
+  let block = panel;
+  for (const key of field) {
+    if (typeof key === 'number') {
+      block = block.querySelector(':scope > .sb-property-array > ul')?.children[key];
+    } else {
+      const map = block === panel ? panel : block.querySelector(':scope > details > dl');
+      block = Array.from(map?.children || []).find(row => row.dataset.field === key)?.querySelector('dd');
+    }
+    if (!block) return null;
+  }
+  return block;
+}
+
 // Match neighboring text as well, so a repeated term can land in the right paragraph.
 export function showMatch() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -172,9 +200,17 @@ export function showMatch() {
   const after = (params.get('after') || '').toLowerCase();
   const main = document.querySelector('body.sb-reader > main');
   if (!main) return;
+  if (params.has('field')) {
+    let field;
+    try { field = JSON.parse(params.get('field')); } catch { return; }
+    const block = propertyBlock(main, field);
+    if (block) highlightBlock(block);
+    return;
+  }
   let best, bestScore = -1;
   const blocks = main.querySelectorAll('p,li,pre,td,th,dt,dd,h1,h2,h3,h4,h5,h6,figcaption,summary');
   for (const block of blocks) {
+    if (block.closest('.sb-properties')) continue;
     const text = block.textContent.toLowerCase();
     for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + word.length)) {
       let left = 0, right = 0;
@@ -187,10 +223,5 @@ export function showMatch() {
       }
     }
   }
-  if (!best) return;
-  for (let details = best.closest('details'); details; details = details.parentElement.closest('details')) details.open = true;
-  best.classList.remove('sb-block-highlight');
-  void best.offsetWidth;
-  best.classList.add('sb-block-highlight');
-  best.scrollIntoView({block: 'center', behavior: 'instant'});
+  if (best) highlightBlock(best);
 }

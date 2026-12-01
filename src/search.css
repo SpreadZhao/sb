@@ -18,18 +18,13 @@
   #sb-search .sb-search-bar, #sb-search footer, #sb-search .sb-search-path {
     display: flex; gap: .75rem; align-items: center;
   }
-  #sb-search .sb-search-bar { padding: .7rem 1rem .25rem; }
+  #sb-search .sb-search-bar { padding: .7rem 1rem; }
   #sb-search [role=combobox] {
     flex: 1; min-width: 0; padding: .4rem 0; color: inherit; background: transparent;
     border: 0; outline: none; font: inherit; font-size: 1.12em;
   }
   #sb-search button { color: inherit; cursor: pointer; }
   #sb-search .sb-search-close { background: none; border: 0; font-size: 1.35em; line-height: 1; padding: .35rem; }
-  #sb-search fieldset { display: flex; gap: .25rem; margin: 0; border: 0; padding: .3rem 1rem .65rem; }
-  #sb-search label { position: relative; cursor: pointer; padding: .18rem .65rem; border-radius: .35rem; font-size: .85em; }
-  #sb-search label:has(:checked) { background: color-mix(in srgb, Highlight 14%, Canvas); color: CanvasText; }
-  #sb-search label:has(:focus-visible) { outline: 2px solid Highlight; }
-  #sb-search label input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   #sb-search-results { min-height: 0; overflow: auto; overscroll-behavior: contain; border-block-start: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); }
   #sb-search-results a { display: block; padding: .55rem 1rem; color: inherit; text-decoration: none; border-inline-start: 3px solid transparent; }
   #sb-search-results a:hover { background: color-mix(in srgb, CanvasText 5%, Canvas); }

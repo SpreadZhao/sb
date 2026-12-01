@@ -7,23 +7,13 @@ use axum::{
 use regex::{Regex, RegexBuilder};
 use secondbrain::{content_file, is_note, url_path};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{fs, path::Path, sync::Arc};
 use walkdir::WalkDir;
-
-#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-enum Scope {
-    #[default]
-    All,
-    Files,
-    Content,
-}
 
 #[derive(Deserialize)]
 pub(super) struct Search {
     q: String,
-    #[serde(default)]
-    scope: Scope,
 }
 
 #[derive(Serialize)]
@@ -39,8 +29,16 @@ struct Hit {
     path: String,
     url: String,
     // Positions in Unicode scalar values, corresponding to Array.from(path) in the browser.
-    marks: Vec<usize>,
-    excerpt: Option<Excerpt>,
+    #[serde(flatten)]
+    found: Found,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Found {
+    Path { marks: Vec<usize> },
+    Yaml { field: Vec<Value>, excerpt: Excerpt },
+    Body { excerpt: Excerpt },
 }
 
 #[derive(Serialize)]
@@ -110,7 +108,51 @@ fn excerpt(source: &str, literal: &Regex) -> Option<Excerpt> {
     })
 }
 
-fn scan(reader: &Reader, needle: &str, scope: Scope, literal: &Regex) -> Results {
+// Field components are strings for mapping keys and numbers for sequence indexes.
+fn yaml_match(value: &Value, field: &mut Vec<Value>, literal: &Regex) -> Option<Found> {
+    let mut child = |key: Value, value: &Value| {
+        field.push(key);
+        let found = yaml_match(value, field, literal);
+        field.pop();
+        found
+    };
+    let snippet = match value {
+        Value::Object(map) => return map.iter().find_map(|(k, v)| child(k.as_str().into(), v)),
+        Value::Array(list) => {
+            return list
+                .iter()
+                .enumerate()
+                .find_map(|(i, v)| child(i.into(), v));
+        }
+        Value::String(s) => excerpt(s, literal),
+        scalar => excerpt(&scalar.to_string(), literal),
+    }?;
+    Some(Found::Yaml {
+        field: field.clone(),
+        excerpt: snippet,
+    })
+}
+
+fn note_match(source: &str, literal: &Regex) -> Option<Found> {
+    let mut start = 0;
+    if source.trim_start_matches('\u{feff}').starts_with("---") {
+        let mut events = secondbrain::events(source).into_offset_iter().peekable();
+        if let Some((yaml, range)) = secondbrain::document::take_frontmatter(source, &mut events) {
+            start = range.end;
+            if let Ok(value) = serde_saphyr::from_str::<Value>(&yaml)
+                && !yaml.trim().is_empty()
+                && let Some(found) = yaml_match(&value, &mut Vec::new(), literal)
+            {
+                return Some(found);
+            }
+        }
+    }
+    let mut excerpt = excerpt(&source[start..], literal)?;
+    excerpt.line += source[..start].bytes().filter(|&b| b == b'\n').count();
+    Some(Found::Body { excerpt })
+}
+
+fn scan(reader: &Reader, needle: &str, literal: &Regex) -> Results {
     let mut hits = Vec::new();
     let entries = WalkDir::new(&reader.root)
         .into_iter()
@@ -126,47 +168,34 @@ fn scan(reader: &Reader, needle: &str, scope: Scope, literal: &Regex) -> Results
             continue;
         };
         let path = raw_path.replace(std::path::MAIN_SEPARATOR, "/");
-        let name_match = if scope == Scope::Content {
-            None
-        } else {
-            filename_match(&path, needle, literal)
-        };
-        let read_body = scope != Scope::Files && is_note(relative);
-        if !read_body && name_match.is_none() {
+        let name_match = filename_match(&path, needle, literal);
+        if name_match.is_none() && !is_note(relative) {
             continue;
         }
         let Ok(file) = content_file(&reader.root, relative) else {
             continue;
         };
-        let text = if read_body {
-            fs::read_to_string(file)
-                .ok()
-                .and_then(|s| excerpt(&s, literal))
+        let (tier, found) = if let Some((tier, marks)) = name_match {
+            (tier, Found::Path { marks })
         } else {
-            None
+            let Ok(source) = fs::read_to_string(file) else {
+                continue;
+            };
+            let Some(found) = note_match(&source, literal) else {
+                continue;
+            };
+            let tier = match &found {
+                Found::Yaml { .. } => 7,
+                Found::Body { excerpt } if excerpt.before.trim_start().starts_with('#') => 8,
+                _ => 9,
+            };
+            (tier, found)
         };
-        if name_match.is_none() && text.is_none() {
-            continue;
-        }
         let Ok(url) = url_path(relative) else {
             continue;
         };
-        let (tier, marks) = name_match.unwrap_or((5, Vec::new()));
-        // A section heading or note title is usually a better entry point than a passing mention.
-        let in_title = text.as_ref().is_some_and(|e| {
-            let prefix = e.before.trim_start();
-            prefix.starts_with('#') || prefix.starts_with("title:")
-        });
-        let rank = (tier, text.is_none(), !in_title, path.chars().count());
-        hits.push((
-            rank,
-            Hit {
-                path,
-                url,
-                marks,
-                excerpt: text,
-            },
-        ));
+        let rank = (tier, path.chars().count());
+        hits.push((rank, Hit { path, url, found }));
     }
     hits.sort_unstable_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.path.cmp(&y.path)));
     let total = hits.len();
@@ -195,7 +224,7 @@ pub(super) async fn results(
         .build()
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     let needle = needle.to_owned();
-    tokio::task::spawn_blocking(move || Json(scan(&reader, &needle, req.scope, &literal)))
+    tokio::task::spawn_blocking(move || Json(scan(&reader, &needle, &literal)))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }

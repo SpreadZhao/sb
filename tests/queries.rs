@@ -271,3 +271,48 @@ fn query_pages_see_current_files_and_render_generated_fences_once() {
     let next = server.request("GET");
     assert!(next.contains("refreshed") && !next.contains("\"message\":\"first\""));
 }
+
+#[test]
+fn unified_search_orders_files_before_yaml_values_and_body() {
+    let server = Server::start();
+    let search = |q: &str| -> serde_json::Value {
+        let response = server.request_path("GET", &format!("/.sb/search?scope=content&q={q}"));
+        serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let note = "---\nteam: [{label: XYZ, flags: [742, false, null]}] # private\n---\nxyz body";
+    fs::write(server.root.join("xyz.md"), note).unwrap();
+    fs::create_dir(server.root.join("x")).unwrap();
+    fs::write(server.root.join("x/y-z.pdf"), []).unwrap();
+    fs::write(server.root.join("meta.md"), note).unwrap();
+    fs::write(server.root.join("bad.md"), "---\nxyz: [\n---\nxyz").unwrap();
+    fs::write(server.root.join("other.yml"), "label: xyz").unwrap();
+    for n in 0..50 {
+        fs::write(server.root.join(format!("note{n}.md")), "XYZ").unwrap();
+    }
+    let result = search("xyz");
+    assert_eq!(result["total"], 54);
+    assert_eq!(result["hits"].as_array().unwrap().len(), 50);
+    let hits = &result["hits"];
+    assert_eq!(hits[0]["path"], "xyz.md");
+    assert_eq!(hits[1]["path"], "x/y-z.pdf");
+    assert_eq!(hits[2]["kind"], "yaml");
+    assert_eq!(hits[2]["field"], json!(["team", 0, "label"]));
+    assert_eq!(hits[2]["excerpt"]["matched"], "XYZ");
+    assert_eq!(hits[3]["path"], "bad.md");
+    assert_eq!(hits[3]["excerpt"]["line"], 4);
+    for (index, scalar) in ["742", "false", "null"].iter().enumerate() {
+        assert_eq!(
+            search(scalar)["hits"][0]["field"],
+            json!(["team", 0, "flags", index])
+        );
+    }
+    for q in ["private", "flags", "label"] {
+        assert_eq!(search(q)["total"], 0);
+    }
+    fs::write(
+        server.root.join("meta.md"),
+        "---\nowner: updated\n---\nbody",
+    )
+    .unwrap();
+    assert_eq!(search("updated")["hits"][0]["field"], json!(["owner"]));
+}
