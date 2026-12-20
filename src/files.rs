@@ -1,14 +1,79 @@
 use super::{Reader, page};
 use axum::response::{Html, IntoResponse, Response};
-use ignore::WalkBuilder;
+use ignore::{
+    IncrementalIgnore, Match, WalkBuilder,
+    gitignore::{Gitignore, GitignoreBuilder},
+};
 use maud::{Markup, html};
-use secondbrain::{content_path, is_note, request_path, url_path};
+use secondbrain::{content_file, content_path, is_note, request_path, url_path};
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 const PAGE_SIZE: usize = 50;
+const IGNORE_FILE: &str = ".sb/ignore";
+
+pub(super) struct Rules {
+    project: Gitignore,
+    git: IncrementalIgnore,
+}
+
+impl Rules {
+    pub(super) fn load(root: &Path) -> Self {
+        let project = match content_file(root, Path::new(IGNORE_FILE)) {
+            Ok(file) => {
+                let mut builder = GitignoreBuilder::new(root);
+                let _ = builder.add(file);
+                builder.build().unwrap_or_else(|_| Gitignore::empty())
+            }
+            Err(_) => Gitignore::empty(),
+        };
+        let in_repo = root.ancestors().any(|dir| dir.join(".git").exists());
+        let git = WalkBuilder::new(root)
+            .current_dir(root)
+            .hidden(false)
+            .ignore(false)
+            .parents(in_repo)
+            .require_git(in_repo)
+            .build_matchers()
+            .pop()
+            .expect("one matcher for the repository root");
+        Self { project, git }
+    }
+
+    pub(super) fn is_ignored(&mut self, relative: &Path, is_dir: bool) -> bool {
+        let mut prefix = PathBuf::new();
+        let mut components = relative
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(name) => Some(name),
+                _ => None,
+            })
+            .peekable();
+        let mut overridden = false;
+        while let Some(name) = components.next() {
+            let dir = components.peek().is_some() || is_dir;
+            if name.eq_ignore_ascii_case(".git") || name == ".gitignore" || name == ".sb" {
+                return true;
+            }
+            prefix.push(name);
+            match self.project.matched(&prefix, dir) {
+                Match::Ignore(_) => return true,
+                Match::Whitelist(_) => {
+                    if !overridden && self.git.matched(&prefix, dir).is_ignore() {
+                        overridden = true;
+                    }
+                }
+                Match::None if !overridden && self.git.matched(&prefix, dir).is_ignore() => {
+                    return true;
+                }
+                Match::None => {}
+            }
+        }
+        false
+    }
+}
 
 #[derive(serde::Deserialize)]
 pub(super) struct Options {
@@ -38,39 +103,20 @@ struct Entry {
     expandable: bool,
 }
 
-fn entries(reader: &Reader, relative: &Path) -> io::Result<Vec<Entry>> {
-    if relative.iter().any(|name| name == ".sb") {
+fn entries(root: &Path, relative: &Path, rules: &mut Rules) -> io::Result<Vec<Entry>> {
+    if rules.is_ignored(relative, true) {
         return Ok(Vec::new());
     }
-    let directory = content_path(&reader.root, relative)?;
-    let in_repo = reader.root.ancestors().any(|dir| dir.join(".git").exists());
-    let mut rules = WalkBuilder::new(&reader.root)
-        .current_dir(&reader.root)
-        .hidden(false)
-        .ignore(false)
-        .parents(in_repo)
-        .require_git(in_repo)
-        .build_matchers()
-        .pop()
-        .expect("one matcher for the repository root");
+    let directory = content_path(root, relative)?;
     let mut entries = Vec::new();
-    if rules.matched(relative, true).is_ignore() {
-        return Ok(entries);
-    }
     for item in directory.read_dir()? {
         let item = item?;
         let name = item.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.eq_ignore_ascii_case(".git") || matches!(name, ".gitignore" | ".sb") {
-            continue;
-        }
         let kind = item.file_type()?;
         let path = relative.join(name);
-        if rules.matched(&path, kind.is_dir()).is_ignore() {
-            continue;
-        }
         let target = if kind.is_symlink() {
-            let Ok(file) = content_path(&reader.root, &path).and_then(|p| p.metadata()) else {
+            let Ok(file) = content_path(root, &path).and_then(|p| p.metadata()) else {
                 continue;
             };
             file.file_type()
@@ -78,6 +124,9 @@ fn entries(reader: &Reader, relative: &Path) -> io::Result<Vec<Entry>> {
             kind
         };
         let folder = target.is_dir();
+        if rules.is_ignored(&path, folder) {
+            continue;
+        }
         if !folder && !(target.is_file() && browsable(&path)) {
             continue;
         }
@@ -136,13 +185,14 @@ impl<'a> DirectoryPage<'a> {
     }
 }
 
-pub(super) fn tree(
-    reader: &Reader,
+fn tree_branch(
+    root: &Path,
     relative: &Path,
     current: &Path,
     selected: Option<(&Path, usize)>,
+    rules: &mut Rules,
 ) -> io::Result<Markup> {
-    let entries = entries(reader, relative)?;
+    let entries = entries(root, relative, rules)?;
     let number = selected
         .filter(|(dir, _)| *dir == relative)
         .map(|(_, n)| n)
@@ -164,7 +214,7 @@ pub(super) fn tree(
                             @let open = current.starts_with(&entry.path);
                             details open[open] {
                                 summary { (entry.label) }
-                                @if open && let Ok(branch) = tree(reader, &entry.path, current, selected) {
+                                @if open && let Ok(branch) = tree_branch(root, &entry.path, current, selected, rules) {
                                     (branch)
                                 } @else {
                                     a class="sb-folder-link" href=(&entry.href) { "Open folder" }
@@ -181,13 +231,27 @@ pub(super) fn tree(
     })
 }
 
+pub(super) fn tree(
+    reader: &Reader,
+    relative: &Path,
+    current: &Path,
+    selected: Option<(&Path, usize)>,
+) -> io::Result<Markup> {
+    let mut rules = Rules::load(&reader.root);
+    tree_branch(&reader.root, relative, current, selected, &mut rules)
+}
+
 pub(super) fn listing(reader: &Reader, relative: &Path, options: Options) -> io::Result<Response> {
     let selected = options.page.map(|n| (relative, n));
+    let mut rules = Rules::load(&reader.root);
     if options.view.as_deref() == Some("tree") {
         let current = request_path(options.current.as_deref().unwrap_or(""))?;
-        return Ok(Html(tree(reader, relative, &current, selected)?.into_string()).into_response());
+        return Ok(Html(
+            tree_branch(&reader.root, relative, &current, selected, &mut rules)?.into_string(),
+        )
+        .into_response());
     }
-    let entries = entries(reader, relative)?;
+    let entries = entries(&reader.root, relative, &mut rules)?;
     let slice = DirectoryPage::new(&entries, options.page.unwrap_or(1));
     let href = url_path(relative)?;
     let parent = relative.parent().map(url_path).transpose()?;
@@ -202,7 +266,7 @@ pub(super) fn listing(reader: &Reader, relative: &Path, options: Options) -> io:
     };
     page(
         reader,
-        tree(reader, Path::new(""), relative, selected).ok(),
+        tree_branch(&reader.root, Path::new(""), relative, selected, &mut rules).ok(),
         body,
         false,
     )
@@ -211,12 +275,30 @@ pub(super) fn listing(reader: &Reader, relative: &Path, options: Options) -> io:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{
+        fs,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    fn temp_dir(name: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sb-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    fn list(reader: &Reader, relative: &Path) -> Vec<Entry> {
+        let mut rules = Rules::load(&reader.root);
+        entries(&reader.root, relative, &mut rules).unwrap()
+    }
 
     #[test]
     fn navigation_filters_before_paging_and_reloads_ignore_rules() {
-        let root = std::env::temp_dir().join(format!("sb-file-navigation-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
+        let root = temp_dir("file-navigation");
         let posts = root.join("posts");
         fs::create_dir_all(posts.join("drafts")).unwrap();
         fs::create_dir_all(posts.join(".sb/nested")).unwrap();
@@ -246,14 +328,10 @@ mod tests {
         };
         let folder = Path::new("posts");
         let current = folder.join("post-100.md");
-        let visible = entries(&reader, folder).unwrap();
+        let visible = list(&reader, folder);
         assert_eq!(visible.len(), 105);
-        assert!(entries(&reader, &folder.join("drafts")).unwrap().is_empty());
-        assert!(
-            entries(&reader, &folder.join(".sb/nested"))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(list(&reader, &folder.join("drafts")).is_empty());
+        assert!(list(&reader, &folder.join(".sb/nested")).is_empty());
         for name in ["cover.PNG", "clip.mp4", "paper.pdf", "local-keep.MD"] {
             assert!(visible.iter().any(|e| e.label == name));
         }
@@ -271,10 +349,92 @@ mod tests {
         assert!(active.contains("3 / 3") && active.contains("aria-current=\"page\">post-100.md"));
         fs::write(posts.join(".gitignore"), "").unwrap();
         assert!(
-            entries(&reader, folder)
-                .unwrap()
+            list(&reader, folder)
                 .iter()
                 .any(|e| e.label == "local-drop.md")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_ignore_overlays_gitignore_and_supports_negation() {
+        let root = temp_dir("project-ignore");
+        for dir in [
+            ".sb",
+            ".agents/skills",
+            ".claude",
+            "skills/tutor",
+            "posts/resources",
+            "drafts",
+            "target-dir",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            ".agents/note.md",
+            ".agents/skills/hidden.md",
+            ".claude/note.md",
+            "skills/tutor/SKILL.md",
+            "posts/article.md",
+            "posts/resources/diagram.png",
+            "drafts/public.md",
+            "drafts/private.md",
+            "secret.md",
+            "target-dir/item.md",
+        ] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("target-dir"), root.join("linked-dir")).unwrap();
+        fs::write(
+            root.join(".gitignore"),
+            "/.agents/skills/\n/drafts/\n/secret.md\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".sb/ignore"),
+            ".*\n!.agents/\n/skills/\n**/resources/\n!/drafts/\n/drafts/private.md\n!/secret.md\n/linked-dir/\n",
+        )
+        .unwrap();
+        let reader = Reader {
+            root: root.canonicalize().unwrap(),
+            extra_styles: vec![],
+        };
+        let root_labels: Vec<_> = list(&reader, Path::new(""))
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(
+            root_labels,
+            vec![".agents/", "drafts/", "posts/", "target-dir/", "secret.md"]
+        );
+        // Un-ignoring .agents/ in .sb/ignore still honors .gitignore for .agents/skills/.
+        let agent_labels: Vec<_> = list(&reader, Path::new(".agents"))
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(agent_labels, vec!["note.md"]);
+        assert!(list(&reader, Path::new(".agents/skills")).is_empty());
+        // Un-ignoring /drafts/ overrides .gitignore while still applying /drafts/private.md.
+        let draft_labels: Vec<_> = list(&reader, Path::new("drafts"))
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(draft_labels, vec!["public.md"]);
+        // **/resources/ and /skills/ are hidden, including direct subtree lookups.
+        let post_labels: Vec<_> = list(&reader, Path::new("posts"))
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(post_labels, vec!["article.md"]);
+        assert!(list(&reader, Path::new("posts/resources")).is_empty());
+        assert!(list(&reader, Path::new("skills/tutor")).is_empty());
+        // Changes to .sb/ignore take effect immediately on the next request.
+        fs::write(root.join(".sb/ignore"), ".*\n").unwrap();
+        assert!(
+            list(&reader, Path::new(""))
+                .iter()
+                .any(|e| e.label == "skills/")
         );
         fs::remove_dir_all(root).unwrap();
     }

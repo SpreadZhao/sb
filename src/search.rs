@@ -1,4 +1,4 @@
-use super::Reader;
+use super::{Reader, files::Rules};
 use axum::{
     Json,
     extract::{Query, State},
@@ -154,9 +154,15 @@ fn note_match(source: &str, literal: &Regex) -> Option<Found> {
 
 fn scan(reader: &Reader, needle: &str, literal: &Regex) -> Results {
     let mut hits = Vec::new();
+    let mut rules = Rules::load(&reader.root);
     let entries = WalkDir::new(&reader.root)
         .into_iter()
-        .filter_entry(|e| !e.file_name().eq_ignore_ascii_case(".git"));
+        .filter_entry(move |entry| {
+            entry
+                .path()
+                .strip_prefix(&reader.root)
+                .is_ok_and(|relative| !rules.is_ignored(relative, entry.file_type().is_dir()))
+        });
     for entry in entries.filter_map(Result::ok) {
         if entry.file_type().is_dir() {
             continue;

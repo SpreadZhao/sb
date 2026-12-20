@@ -316,3 +316,62 @@ fn unified_search_orders_files_before_yaml_values_and_body() {
     .unwrap();
     assert_eq!(search("updated")["hits"][0]["field"], json!(["owner"]));
 }
+
+#[test]
+fn search_respects_project_and_git_ignore_rules() {
+    let server = Server::start();
+    let search = |q: &str| -> Vec<String> {
+        let response = server.request_path("GET", &format!("/.sb/search?q={q}"));
+        let json: serde_json::Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        json["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["path"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for dir in [
+        ".sb/css",
+        ".agents",
+        "skills/tutor",
+        "posts/resources",
+        "drafts",
+    ] {
+        fs::create_dir_all(server.root.join(dir)).unwrap();
+    }
+    for (file, body) in [
+        (".sb/css/needle.css", "needle"),
+        (".agents/needle.md", "needle"),
+        ("skills/tutor/SKILL.md", "needle"),
+        ("posts/keep.md", "needle"),
+        ("posts/resources/needle.png", "png"),
+        ("drafts/public.md", "needle"),
+        ("drafts/private.md", "needle"),
+        ("ignored.md", "needle"),
+    ] {
+        fs::write(server.root.join(file), body).unwrap();
+    }
+    fs::write(server.root.join(".gitignore"), "/ignored.md\n/drafts/\n").unwrap();
+    fs::write(
+        server.root.join(".sb/ignore"),
+        ".*\n/skills/\n**/resources/\n!/drafts/\n/drafts/private.md\n",
+    )
+    .unwrap();
+    assert_eq!(search("needle"), vec!["posts/keep.md", "drafts/public.md"]);
+    assert!(search("gitignore").is_empty());
+    // Direct URLs to ignored attachments remain accessible.
+    let asset = server.request_path("GET", "/posts/resources/needle.png");
+    let (head, body) = asset.split_once("\r\n\r\n").unwrap();
+    assert!(head.contains("200 OK") && body == "png");
+    // Updating .sb/ignore takes effect on the next search request.
+    fs::write(server.root.join(".sb/ignore"), ".*\n").unwrap();
+    assert_eq!(
+        search("needle"),
+        vec![
+            "posts/resources/needle.png",
+            "posts/keep.md",
+            "skills/tutor/SKILL.md",
+        ]
+    );
+}
