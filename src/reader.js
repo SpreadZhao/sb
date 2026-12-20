@@ -1,5 +1,42 @@
 (() => {
   const toolbar = document.getElementById('sb-toolbar');
+  if (toolbar) {
+    let lastY = Math.max(0, window.scrollY);
+    let travel = 0;
+    let hidden = false;
+    const hideAfter = () => Math.max(toolbar.getBoundingClientRect().height, 24);
+    const setHidden = next => {
+      if (hidden === next) return;
+      hidden = next;
+      toolbar.classList.toggle('sb-toolbar-hidden', hidden);
+    };
+    window.addEventListener('scroll', () => {
+      const y = Math.max(0, window.scrollY);
+      const delta = y - lastY;
+      lastY = y;
+      if (!delta) return;
+      if (y <= hideAfter()) {
+        travel = 0;
+        setHidden(false);
+        return;
+      }
+      if ((delta > 0) !== (travel > 0)) travel = 0;
+      travel += delta;
+      if (travel >= 16) {
+        if (!toolbar.matches(':hover') && !toolbar.querySelector(':focus-visible')) setHidden(true);
+        travel = 0;
+      } else if (travel <= -8) {
+        setHidden(false);
+        travel = 0;
+      }
+    }, {passive: true});
+    toolbar.addEventListener('focusin', event => {
+      if (event.target.matches(':focus-visible')) {
+        travel = 0;
+        setHidden(false);
+      }
+    });
+  }
   const searchButton = document.getElementById('sb-search-open');
   const openSearch = () => import('/.sb/search.js').then(search => search.openSearch());
   searchButton?.addEventListener('click', openSearch);
