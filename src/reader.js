@@ -1,5 +1,26 @@
 (() => {
   const toolbar = document.getElementById('sb-toolbar');
+  const sidebars = [];
+  let sidebarFrame = 0;
+  function syncToolbarHeight() {
+    const height = toolbar && !toolbar.hidden ? toolbar.offsetHeight : 0;
+    document.body.style.setProperty('--sb-toolbar-height', height + 'px');
+  }
+  function fitSidebars() {
+    syncToolbarHeight();
+    for (const fit of sidebars) fit();
+  }
+  function trackSidebarTransition() {
+    fitSidebars();
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    cancelAnimationFrame(sidebarFrame);
+    const until = performance.now() + 240;
+    const step = now => {
+      fitSidebars();
+      if (now < until) sidebarFrame = requestAnimationFrame(step);
+    };
+    sidebarFrame = requestAnimationFrame(step);
+  }
   if (toolbar) {
     let lastY = Math.max(0, window.scrollY);
     let travel = 0;
@@ -9,6 +30,7 @@
       if (hidden === next) return;
       hidden = next;
       toolbar.classList.toggle('sb-toolbar-hidden', hidden);
+      trackSidebarTransition();
     };
     window.addEventListener('scroll', () => {
       const y = Math.max(0, window.scrollY);
@@ -120,6 +142,7 @@
     toolbar.hidden = false;
   }
 
+  let sidebarListeners = false;
   function fitSidebar(panel, property, toggle) {
     function fit() {
       const rect = panel.getBoundingClientRect();
@@ -132,13 +155,17 @@
       const height = Math.max(0, bottom - Math.max(top, rect.top)) / zoom;
       panel.style.setProperty(property, height + 'px');
     }
-    fit();
-    window.addEventListener('resize', fit);
-    window.addEventListener('scroll', fit, {passive: true});
-    window.visualViewport?.addEventListener('resize', fit);
-    window.visualViewport?.addEventListener('scroll', fit);
-    toggle?.addEventListener('click', fit);
-    if (toolbar) new ResizeObserver(fit).observe(toolbar);
+    sidebars.push(fit);
+    if (!sidebarListeners) {
+      sidebarListeners = true;
+      window.addEventListener('resize', fitSidebars);
+      window.addEventListener('scroll', fitSidebars, {passive: true});
+      window.visualViewport?.addEventListener('resize', fitSidebars);
+      window.visualViewport?.addEventListener('scroll', fitSidebars);
+      if (toolbar) new ResizeObserver(fitSidebars).observe(toolbar);
+    }
+    toggle?.addEventListener('click', fitSidebars);
+    fitSidebars();
   }
 
   const files = document.getElementById('sb-files');
