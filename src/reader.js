@@ -120,28 +120,32 @@
     toolbar.hidden = false;
   }
 
-  const files = document.getElementById('sb-files');
-  if (files) {
-    enableToggle(document.getElementById('sb-files-toggle'), files);
-    function fitFiles() {
-      const rect = files.getBoundingClientRect();
+  function fitSidebar(panel, property, toggle) {
+    function fit() {
+      const rect = panel.getBoundingClientRect();
       if (!rect.width) return;
       // The available viewport space is measured after any repository CSS zoom.
-      const zoom = files.currentCSSZoom || rect.width / files.offsetWidth;
+      const zoom = panel.currentCSSZoom || rect.width / panel.offsetWidth;
       const viewport = window.visualViewport;
       const top = viewport?.offsetTop || 0;
       const bottom = top + (viewport?.height ?? window.innerHeight);
       const height = Math.max(0, bottom - Math.max(top, rect.top)) / zoom;
-      files.style.setProperty('--sb-files-visible-height', height + 'px');
+      panel.style.setProperty(property, height + 'px');
     }
-    fitFiles();
-    window.addEventListener('resize', fitFiles);
-    window.addEventListener('scroll', fitFiles, {passive: true});
-    window.visualViewport?.addEventListener('resize', fitFiles);
-    window.visualViewport?.addEventListener('scroll', fitFiles);
-    document.getElementById('sb-files-toggle').addEventListener('click', fitFiles);
-    const sizeObserver = new ResizeObserver(fitFiles);
-    sizeObserver.observe(toolbar);
+    fit();
+    window.addEventListener('resize', fit);
+    window.addEventListener('scroll', fit, {passive: true});
+    window.visualViewport?.addEventListener('resize', fit);
+    window.visualViewport?.addEventListener('scroll', fit);
+    toggle?.addEventListener('click', fit);
+    if (toolbar) new ResizeObserver(fit).observe(toolbar);
+  }
+
+  const files = document.getElementById('sb-files');
+  if (files) {
+    const filesToggle = document.getElementById('sb-files-toggle');
+    enableToggle(filesToggle, files);
+    fitSidebar(files, '--sb-files-visible-height', filesToggle);
     async function loadBranch(target, link, paging = false) {
       if (target.hasAttribute('aria-busy')) return;
       target.setAttribute('aria-busy', 'true');
@@ -384,23 +388,11 @@
     stack.push(node);
   }
 
-  const branches = [];
   let nextBranchId = 1;
-  function setBranch(branch, expanded) {
-    branch.button.setAttribute('aria-expanded', String(expanded));
-    branch.button.title = expanded ? 'Collapse' : 'Expand';
-    branch.list.hidden = !expanded;
-  }
-
-  let foldButton;
-  function hasVisibleExpanded() {
-    return branches.some(branch => !branch.list.hidden && !branch.button.closest('ul[hidden]'));
-  }
-  function syncFoldButton() {
-    if (!foldButton) return;
-    const collapse = hasVisibleExpanded();
-    foldButton.textContent = collapse ? 'Collapse all' : 'Expand all';
-    foldButton.dataset.action = collapse ? 'collapse' : 'expand';
+  function setBranch(button, sublist, expanded) {
+    button.setAttribute('aria-expanded', String(expanded));
+    button.title = expanded ? 'Collapse' : 'Expand';
+    sublist.hidden = !expanded;
   }
 
   function renderOutline(nodes, target) {
@@ -420,13 +412,8 @@
         button.className = 'sb-outline-branch';
         button.setAttribute('aria-controls', id);
         button.setAttribute('aria-label', 'Toggle ' + node.label);
-        const branch = { button, list: sublist };
-        branches.push(branch);
-        setBranch(branch, true);
-        button.addEventListener('click', () => {
-          setBranch(branch, branch.list.hidden);
-          syncFoldButton();
-        });
+        setBranch(button, sublist, true);
+        button.addEventListener('click', () => setBranch(button, sublist, sublist.hidden));
         item.append(button, link, sublist);
         target.append(item);
         renderOutline(node.children, sublist);
@@ -440,22 +427,8 @@
   const list = outline.querySelector('ul');
   renderOutline(roots, list);
 
-  if (branches.length > 0) {
-    const actions = document.createElement('div');
-    actions.className = 'sb-outline-actions';
-    foldButton = document.createElement('button');
-    foldButton.id = 'sb-outline-fold';
-    foldButton.type = 'button';
-    foldButton.addEventListener('click', () => {
-      const expand = !hasVisibleExpanded();
-      for (const branch of branches) setBranch(branch, expand);
-      syncFoldButton();
-    });
-    actions.append(foldButton);
-    outline.prepend(actions);
-    syncFoldButton();
-  }
-
   outline.hidden = false;
-  enableToggle(document.getElementById('sb-outline-toggle'), outline);
+  const outlineToggle = document.getElementById('sb-outline-toggle');
+  enableToggle(outlineToggle, outline);
+  fitSidebar(outline, '--sb-outline-visible-height', outlineToggle);
 })();

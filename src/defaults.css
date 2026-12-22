@@ -48,6 +48,7 @@
     top: .5rem;
     max-height: calc(100vh - 1rem);
     overflow: auto;
+    overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
 
@@ -60,6 +61,7 @@
 
   #sb-outline {
     grid-column: outline;
+    max-height: calc(var(--sb-outline-visible-height, 100vh) - .5rem);
     border-inline-start: 1px solid GrayText;
     padding-inline-start: .75rem;
   }
@@ -70,16 +72,6 @@
   #sb-files [aria-current="page"] { font-weight: bold; }
   .sb-pages { display: flex; align-items: baseline; flex-wrap: wrap; gap: .5em; }
   #sb-files .sb-pages { margin: .25rem 0 .75rem 1.25rem; font-size: .875em; }
-  .sb-outline-actions {
-    display: flex;
-    justify-content: flex-end;
-    margin-block-end: .4rem;
-  }
-  #sb-outline-fold {
-    font: inherit;
-    font-size: .85em;
-    cursor: pointer;
-  }
   #sb-outline ul {
     margin: 0;
     padding: 0;
@@ -508,6 +500,7 @@
       margin-block-end: 1rem;
     }
     #sb-files { max-height: min(35vh, calc(var(--sb-files-visible-height, 100vh) - .5rem)); }
+    #sb-outline { max-height: min(35vh, calc(var(--sb-outline-visible-height, 100vh) - .5rem)); }
   }
 }
 
