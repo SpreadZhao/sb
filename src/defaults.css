@@ -70,8 +70,60 @@
   #sb-files [aria-current="page"] { font-weight: bold; }
   .sb-pages { display: flex; align-items: baseline; flex-wrap: wrap; gap: .5em; }
   #sb-files .sb-pages { margin: .25rem 0 .75rem 1.25rem; font-size: .875em; }
-  #sb-outline ul { padding-inline-start: 1.25rem; }
-  #sb-outline li { margin-inline-start: calc(.75rem * var(--sb-outline-depth)); }
+  .sb-outline-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-block-end: .4rem;
+  }
+  #sb-outline-fold {
+    font: inherit;
+    font-size: .85em;
+    cursor: pointer;
+  }
+  #sb-outline ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  #sb-outline ul ul { padding-inline-start: .85rem; }
+  #sb-outline li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  #sb-outline:has(.sb-outline-branch) li {
+    grid-template-columns: 1.15rem minmax(0, 1fr);
+  }
+  #sb-outline li > a { grid-column: -2 / -1; min-width: 0; }
+  #sb-outline li > ul { grid-column: 1 / -1; }
+  #sb-outline .sb-outline-branch {
+    grid-column: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15rem;
+    height: 1.35em;
+    height: 1lh;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  #sb-outline .sb-outline-branch::before {
+    content: "";
+    width: 0;
+    height: 0;
+    border-block: .26em solid transparent;
+    border-inline-start: .38em solid currentColor;
+    opacity: .7;
+    transition: transform 120ms ease;
+  }
+  #sb-outline .sb-outline-branch[aria-expanded="true"]::before {
+    transform: rotate(90deg);
+  }
+  #sb-outline .sb-outline-branch:hover::before { opacity: 1; }
 
   .sb-reader > main, #sb-backlinks { grid-column: content; min-width: 0; }
   .sb-reader > main { grid-row: 2; overflow-wrap: anywhere; }
@@ -175,6 +227,7 @@
   @media (prefers-reduced-motion: reduce) {
     #sb-toolbar:not([hidden]) { transition: none; }
     .sb-block-highlight { animation: sb-block-arrival 1.5s step-end; }
+    #sb-outline .sb-outline-branch::before { transition: none; }
   }
 
   .sb-reader main :is(ul, ol) { padding-inline-start: 1.8rem; }

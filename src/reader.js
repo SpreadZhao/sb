@@ -370,15 +370,90 @@
   if (headings.length === 0) return;
 
   const topLevel = headings.reduce((level, h) => Math.min(level, Number(h.tagName[1])), 6);
-  const list = outline.querySelector('ul');
+  const roots = [];
+  const stack = [];
   for (const heading of headings) {
-    const item = document.createElement('li');
-    item.style.setProperty('--sb-outline-depth', Number(heading.tagName[1]) - topLevel);
-    const link = document.createElement('a');
-    link.href = '#' + encodeURIComponent(heading.id);
-    link.textContent = heading.textContent.trim();
-    item.append(link);
-    list.append(item);
+    const node = {
+      heading,
+      label: heading.textContent.trim(),
+      level: Number(heading.tagName[1]),
+      children: [],
+    };
+    while (stack.length && stack[stack.length - 1].level >= node.level) stack.pop();
+    (stack.length ? stack[stack.length - 1].children : roots).push(node);
+    stack.push(node);
+  }
+
+  const branches = [];
+  let nextBranchId = 1;
+  function setBranch(branch, expanded) {
+    branch.button.setAttribute('aria-expanded', String(expanded));
+    branch.button.title = expanded ? 'Collapse' : 'Expand';
+    branch.list.hidden = !expanded;
+  }
+
+  let foldButton;
+  function hasVisibleExpanded() {
+    return branches.some(branch => !branch.list.hidden && !branch.button.closest('ul[hidden]'));
+  }
+  function syncFoldButton() {
+    if (!foldButton) return;
+    const collapse = hasVisibleExpanded();
+    foldButton.textContent = collapse ? 'Collapse all' : 'Expand all';
+    foldButton.dataset.action = collapse ? 'collapse' : 'expand';
+  }
+
+  function renderOutline(nodes, target) {
+    for (const node of nodes) {
+      const item = document.createElement('li');
+      item.style.setProperty('--sb-outline-depth', node.level - topLevel);
+      const link = document.createElement('a');
+      link.href = '#' + encodeURIComponent(node.heading.id);
+      link.textContent = node.label;
+      if (node.children.length > 0) {
+        let id;
+        do { id = 'sb-outline-branch-' + nextBranchId++; } while (document.getElementById(id));
+        const sublist = document.createElement('ul');
+        sublist.id = id;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'sb-outline-branch';
+        button.setAttribute('aria-controls', id);
+        button.setAttribute('aria-label', 'Toggle ' + node.label);
+        const branch = { button, list: sublist };
+        branches.push(branch);
+        setBranch(branch, true);
+        button.addEventListener('click', () => {
+          setBranch(branch, branch.list.hidden);
+          syncFoldButton();
+        });
+        item.append(button, link, sublist);
+        target.append(item);
+        renderOutline(node.children, sublist);
+      } else {
+        item.append(link);
+        target.append(item);
+      }
+    }
+  }
+
+  const list = outline.querySelector('ul');
+  renderOutline(roots, list);
+
+  if (branches.length > 0) {
+    const actions = document.createElement('div');
+    actions.className = 'sb-outline-actions';
+    foldButton = document.createElement('button');
+    foldButton.id = 'sb-outline-fold';
+    foldButton.type = 'button';
+    foldButton.addEventListener('click', () => {
+      const expand = !hasVisibleExpanded();
+      for (const branch of branches) setBranch(branch, expand);
+      syncFoldButton();
+    });
+    actions.append(foldButton);
+    outline.prepend(actions);
+    syncFoldButton();
   }
 
   outline.hidden = false;
