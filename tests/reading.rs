@@ -73,23 +73,42 @@ fn backlinks_use_browser_urls_and_only_real_markdown_links() {
             .as_nanos()
     ));
     fs::create_dir_all(root.join("notes")).unwrap();
-    fs::write(root.join("a b.md"), "# Target").unwrap();
+    fs::write(root.join("a b.md"), "# Target\n\n[self](a%20b.md)").unwrap();
+    fs::write(root.join("笔记.md"), "# CJK").unwrap();
+    fs::write(root.join("plain.md"), "# Plain").unwrap();
     fs::write(
         root.join("notes/source.md"),
-        "[relative](../a%20b.md#p) [root](/a%20b.md) [missing](/gone.md)",
+        "[relative](../a%20b.md#p) [root](/a%20b.md) [missing](/gone.md) [cjk](/%E7%AC%94%E8%AE%B0.md) [plain](../plain.md)",
     )
     .unwrap();
     fs::write(
         root.join("other.md"),
-        "`[example](a%20b.md)` [external](https://example.org/a%20b.md) [local](http://localhost:8080/a%20b.md)",
+        "`[example](a%20b.md)` [external](https://example.org/a%20b.md) [local](http://localhost:8080/a%20b.md) [cjk2](笔记.md)",
     )
     .unwrap();
     let index = Backlinks::scan(&root).unwrap();
     assert_eq!(
         index.sources("/a%20b.md").collect::<Vec<_>>(),
+        ["/a%20b.md", "/notes/source.md"]
+    );
+    assert_eq!(
+        Backlinks::sources_for(&root, "/a%20b.md").unwrap(),
         ["/notes/source.md"]
     );
+    assert_eq!(
+        Backlinks::sources_for(&root, "/plain.md").unwrap(),
+        ["/notes/source.md"]
+    );
+    assert_eq!(
+        Backlinks::sources_for(&root, "/%E7%AC%94%E8%AE%B0.md").unwrap(),
+        ["/notes/source.md", "/other.md"]
+    );
     assert_eq!(index.sources("/gone.md").count(), 0);
+    assert!(
+        Backlinks::sources_for(&root, "/gone.md")
+            .unwrap()
+            .is_empty()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -79,7 +79,7 @@ pub fn property_text(text: &str) -> Markup {
                 } else {
                     dest_url.to_string()
                 };
-                if crate::SITE
+                if crate::vault::SITE
                     .join(&href)
                     .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto"))
                 {

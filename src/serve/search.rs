@@ -1,18 +1,21 @@
-use super::{Reader, files::Rules};
+//! Streaming unified search across file paths, YAML frontmatter values, and Markdown bodies.
+use super::Reader;
 use axum::{
     Json,
     extract::{Query, State},
     http::StatusCode,
 };
 use regex::{Regex, RegexBuilder};
-use secondbrain::{content_file, is_note, url_path};
+use secondbrain::{IgnoreRules, content_file, is_note, read_file_reused, url_path};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, path::Path, sync::Arc};
+use std::{cmp::Ordering, collections::BinaryHeap, path::Path, sync::Arc};
 use walkdir::WalkDir;
 
+const MAX_HITS: usize = 50;
+
 #[derive(Deserialize)]
-pub(super) struct Search {
+pub struct Search {
     q: String,
 }
 
@@ -42,9 +45,41 @@ enum Found {
 }
 
 #[derive(Serialize)]
-pub(super) struct Results {
+pub struct Results {
     total: usize,
     hits: Vec<Hit>,
+}
+
+/// Ordered so the worst kept rank sits at the top of a max-heap (`BinaryHeap`).
+struct RankedHit {
+    rank: (u8, usize),
+    hit: Hit,
+}
+
+impl RankedHit {
+    fn key(&self) -> ((u8, usize), &str) {
+        (self.rank, self.hit.path.as_str())
+    }
+}
+
+impl PartialEq for RankedHit {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for RankedHit {}
+
+impl PartialOrd for RankedHit {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedHit {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.key().cmp(&other.key())
+    }
 }
 
 fn filename_match(path: &str, needle: &str, literal: &Regex) -> Option<(u8, Vec<usize>)> {
@@ -133,9 +168,42 @@ fn yaml_match(value: &Value, field: &mut Vec<Value>, literal: &Regex) -> Option<
     })
 }
 
+/// Find the end byte offset of a leading YAML metadata block without invoking Markdown parsing.
+fn raw_frontmatter_end(source: &str) -> usize {
+    let trimmed = source.trim_start_matches('\u{feff}');
+    let bom = source.len() - trimmed.len();
+    let Some(rest) = trimmed
+        .strip_prefix("---\n")
+        .or_else(|| trimmed.strip_prefix("---\r\n"))
+    else {
+        return 0;
+    };
+    let mut offset = source.len() - rest.len();
+    for line in rest.split_inclusive('\n') {
+        offset += line.len();
+        let bare = line.trim_end_matches(['\r', '\n']);
+        if bare == "---" || bare == "..." {
+            return offset;
+        }
+    }
+    0.max(bom)
+}
+
 fn note_match(source: &str, literal: &Regex) -> Option<Found> {
+    let has_frontmatter = source.trim_start_matches('\u{feff}').starts_with("---");
+    // Skip Markdown and YAML parsing completely when the needle cannot match raw text
+    // and frontmatter contains no YAML escape or folded-block indicators.
+    if !literal.is_match(source) {
+        if !has_frontmatter {
+            return None;
+        }
+        let header_end = raw_frontmatter_end(source);
+        if header_end == 0 || !source[..header_end].contains(['\\', '\'', '>', '|']) {
+            return None;
+        }
+    }
     let mut start = 0;
-    if source.trim_start_matches('\u{feff}').starts_with("---") {
+    if has_frontmatter {
         let mut events = secondbrain::events(source).into_offset_iter().peekable();
         if let Some((yaml, range)) = secondbrain::document::take_frontmatter(source, &mut events) {
             start = range.end;
@@ -153,8 +221,10 @@ fn note_match(source: &str, literal: &Regex) -> Option<Found> {
 }
 
 fn scan(reader: &Reader, needle: &str, literal: &Regex) -> Results {
-    let mut hits = Vec::new();
-    let mut rules = Rules::load(&reader.root);
+    let mut top = BinaryHeap::<RankedHit>::with_capacity(MAX_HITS + 1);
+    let mut total = 0usize;
+    let mut source = String::new();
+    let mut rules = IgnoreRules::load(&reader.root);
     let entries = WalkDir::new(&reader.root)
         .into_iter()
         .filter_entry(move |entry| {
@@ -184,9 +254,9 @@ fn scan(reader: &Reader, needle: &str, literal: &Regex) -> Results {
         let (tier, found) = if let Some((tier, marks)) = name_match {
             (tier, Found::Path { marks })
         } else {
-            let Ok(source) = fs::read_to_string(file) else {
+            if read_file_reused(&file, &mut source).is_err() {
                 continue;
-            };
+            }
             let Some(found) = note_match(&source, literal) else {
                 continue;
             };
@@ -200,18 +270,25 @@ fn scan(reader: &Reader, needle: &str, literal: &Regex) -> Results {
         let Ok(url) = url_path(relative) else {
             continue;
         };
-        let rank = (tier, path.chars().count());
-        hits.push((rank, Hit { path, url, found }));
+        total += 1;
+        let candidate = RankedHit {
+            rank: (tier, path.chars().count()),
+            hit: Hit { path, url, found },
+        };
+        if top.len() < MAX_HITS {
+            top.push(candidate);
+        } else if top.peek().is_some_and(|worst| candidate < *worst) {
+            top.pop();
+            top.push(candidate);
+        }
     }
-    hits.sort_unstable_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.path.cmp(&y.path)));
-    let total = hits.len();
     Results {
         total,
-        hits: hits.into_iter().take(50).map(|(_, hit)| hit).collect(),
+        hits: top.into_sorted_vec().into_iter().map(|r| r.hit).collect(),
     }
 }
 
-pub(super) async fn results(
+pub async fn results(
     State(reader): State<Arc<Reader>>,
     Query(req): Query<Search>,
 ) -> Result<Json<Results>, StatusCode> {
@@ -230,7 +307,9 @@ pub(super) async fn results(
         .build()
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     let needle = needle.to_owned();
-    tokio::task::spawn_blocking(move || Json(scan(&reader, &needle, &literal)))
+    let reader_bg = Arc::clone(&reader);
+    reader
+        .run_blocking(move || Json(scan(&reader_bg, &needle, &literal)))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -266,5 +345,18 @@ mod tests {
         .unwrap();
         assert_eq!((snip.line, snip.matched.as_str()), (2, "a[i]"));
         assert!(snip.before.starts_with('…') && snip.after.ends_with('…'));
+    }
+
+    #[test]
+    fn yaml_prefilter_still_matches_escaped_and_folded_values() {
+        let escaped = "---\ntitle: \"foo\\u0042ar\"\n---\nbody\n";
+        let literal = RegexBuilder::new("foobar")
+            .case_insensitive(true)
+            .build()
+            .unwrap();
+        assert!(matches!(
+            note_match(escaped, &literal),
+            Some(Found::Yaml { .. })
+        ));
     }
 }

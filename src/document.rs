@@ -10,7 +10,9 @@ use std::sync::LazyLock;
 use url::Url;
 use walkdir::WalkDir;
 
-use crate::{content_file, content_path, is_note, note_url};
+use crate::{
+    content_file, content_path, is_note, markdown::block_text, note_url, read_file_reused,
+};
 
 pub const FIELDS: &[&str] = &[
     "path",
@@ -45,7 +47,7 @@ pub fn take_frontmatter<'a>(
     let end = TagEnd::MetadataBlock(*kind);
     let range = range.clone();
     events.next();
-    let yaml = crate::block_text(&mut events.map(|(event, _)| event), end);
+    let yaml = block_text(&mut events.map(|(event, _)| event), end);
     Some((yaml, range))
 }
 
@@ -366,6 +368,7 @@ pub fn read(root: &Path, path: &Path, fields: &[&str], mut out: impl Write) -> R
         .sort_by_file_name()
         .into_iter()
         .filter_entry(|entry| !entry.file_name().eq_ignore_ascii_case(".git"));
+    let mut source = String::new();
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
@@ -382,7 +385,7 @@ pub fn read(root: &Path, path: &Path, fields: &[&str], mut out: impl Write) -> R
             }
             Err(e) => return Err(e),
         };
-        let source = std::fs::read_to_string(file)
+        read_file_reused(&file, &mut source)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", relative.display())))?;
         serde_json::to_writer(
             &mut out,
