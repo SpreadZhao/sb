@@ -471,7 +471,7 @@
   }
 
   #sb-link-preview {
-    position: fixed; inset: auto; margin: 0; padding: 0;
+    position: fixed; inset: 0 auto auto 0; margin: 0; padding: 0;
     box-sizing: border-box; width: min(29rem, 94%); max-height: 24rem;
     overflow: hidden; color: CanvasText; background: Canvas;
     border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);

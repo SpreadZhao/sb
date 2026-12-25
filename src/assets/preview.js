@@ -146,20 +146,33 @@ export function enablePreviews(main, outline, headingsFor, blockAtAnchor) {
     const width = document.documentElement.clientWidth;
     const height = window.innerHeight;
     if (rect.bottom <= 0 || rect.top >= height || rect.right <= 0 || rect.left >= width) { close(); return; }
+    const gap = 12, edge = 6;
     const cardWidth = card.getBoundingClientRect().width;
-    const scale = cardWidth / card.offsetWidth || 1;
-    const right = rect.right + cardWidth + 12 <= width;
-    const beside = right || rect.left >= cardWidth + 12;
+    const scale = card.currentCSSZoom || cardWidth / card.offsetWidth || 1;
+    const right = rect.right + gap + cardWidth <= width - edge;
+    const beside = right || rect.left - gap - cardWidth >= edge;
     const above = rect.top > height - rect.bottom;
-    const space = beside ? height : above ? rect.top : height - rect.bottom;
-    card.style.maxHeight = 'min(24rem, ' + Math.max(1, (space - 12) / scale) + 'px)';
+    const space = beside ? height - 2 * edge :
+      (above ? rect.top : height - rect.bottom) - gap - edge;
+    if (space <= 0) { close(); return; }
+    card.style.maxHeight = 'min(24rem, ' + space / scale + 'px)';
     const size = card.getBoundingClientRect();
-    const left = beside ? (right ? rect.right + 5 : rect.left - size.width - 5) :
-      Math.max(6, Math.min(rect.left, width - size.width - 6));
-    const top = beside ? Math.max(6, Math.min(rect.top, height - size.height - 6)) :
-      above ? rect.top - size.height - 5 : rect.bottom + 5;
-    card.style.left = left / scale + 'px';
-    card.style.top = top / scale + 'px';
+    const left = beside ? (right ? rect.right + gap : rect.left - size.width - gap) :
+      Math.max(edge, Math.min(rect.left, width - size.width - edge));
+    const top = beside ? Math.max(edge, Math.min(rect.top, height - size.height - edge)) :
+      above ? rect.top - size.height - gap : rect.bottom + gap;
+
+    // Move by the measured delta so theme offsets don't displace the preview.
+    const x = parseFloat(card.style.left) || 0;
+    const y = parseFloat(card.style.top) || 0;
+    card.style.left = x + (left - size.left) / scale + 'px';
+    card.style.top = y + (top - size.top) / scale + 'px';
+    const placed = card.getBoundingClientRect();
+    const clearance = Math.max(placed.left - rect.right, rect.left - placed.right,
+      placed.top - rect.bottom, rect.top - placed.bottom);
+    // Allow subpixel rounding, but never leave a misplaced card over the link.
+    if (clearance < gap - 0.5 || placed.left < 0 || placed.right > width ||
+        placed.top < 0 || placed.bottom > height) close();
   }
   new ResizeObserver(position).observe(card);
   window.addEventListener('resize', position);
