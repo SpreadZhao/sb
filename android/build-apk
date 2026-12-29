@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
+./gradlew :app:assembleRelease "$@"
+apk=../target/SecondBrain.apk
+for arg in "$@"; do
+    if [[ $arg == -Pwebdav=true ]]; then apk=../target/SecondBrain-WebDAV.apk; fi
+done
+install -Dm644 app/build/outputs/apk/release/app-release.apk "$apk"
+bash "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify "$apk"
+ls -lh "$apk"
