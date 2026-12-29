@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Prepare a verified offline ZIP for Second Brain from a checkout and a flat rclone remote."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+KEY = re.compile(r"SHA256E-s([0-9]+)--([0-9a-f]{64})(?:\.[A-Za-z0-9._-]+)?")
+POINTER = re.compile(r"(?:\.\./)*\.git/annex/objects/[A-Za-z0-9]+/[A-Za-z0-9]+/([^/]+)/\1")
+
+
+def collect(repo):
+    names = subprocess.check_output(["git", "-C", repo, "ls-files", "-z"]).split(b"\0")
+    objects = {}
+    for name in names:
+        if not name:
+            continue
+        path = repo / os.fsdecode(name)
+        if path.is_symlink():
+            pointer = os.readlink(path)
+        elif path.is_file() and path.stat().st_size <= 1024:
+            pointer = path.read_bytes().decode("utf8", "replace").rstrip("\r\n")
+        else:
+            continue
+        m = POINTER.fullmatch(pointer)
+        if not m:
+            continue
+        key = m[1]
+        info = KEY.fullmatch(key)
+        if len(key) > 240 or not info or int(info[1]) >= 2**63:
+            raise ValueError(f"Unsupported annex key {key}")
+        if key not in objects:
+            local = (path.parent / pointer).resolve()
+            if not local.is_relative_to(repo / ".git/annex/objects"):
+                raise ValueError(f"Unexpected annex path in {path}")
+            objects[key] = local
+    return objects
+
+
+def verified(path, key):
+    info = KEY.fullmatch(key)
+    if not path.is_file() or path.stat().st_size != int(info[1]):
+        return False
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(262144), b""):
+            digest.update(block)
+    return digest.hexdigest() == info[2]
+
+
+def pack(repo, remote, output):
+    objects = collect(repo)
+    if not objects:
+        raise ValueError("No git-annex pointers found")
+    cache = output.parent / "objects"
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    missing = []
+    for key, local in objects.items():
+        if not verified(cache / key, key):
+            if verified(local, key):
+                shutil.copyfile(local, cache / key)
+            else:
+                missing.append(key)
+    print(f"{len(objects)} unique keys, {len(missing)} needed from remote", flush=True)
+    if missing:
+        with tempfile.NamedTemporaryFile("w", encoding="utf8") as manifest:
+            manifest.writelines(key + "\n" for key in missing)
+            manifest.flush()
+            subprocess.run(["rclone", "copy", remote, str(cache), "--files-from-raw", manifest.name,
+                            "--transfers", "8", "--ignore-times", "--stats", "30s",
+                            "--stats-one-line", "--stats-log-level", "NOTICE"], check=True)
+    with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as temp:
+        draft = Path(temp.name)
+    try:
+        with zipfile.ZipFile(draft, "w", compression=zipfile.ZIP_STORED) as bundle:
+            for key in sorted(objects):
+                if not verified(cache / key, key):
+                    raise ValueError(f"Invalid or missing content for {key}")
+                bundle.write(cache / key, key)
+        draft.replace(output)
+    finally:
+        draft.unlink(missing_ok=True)
+    print(f"Verified {len(objects)} objects. Created {output} ({output.stat().st_size} bytes)")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("remote", help="rclone remote and git-annex prefix with layout nodir")
+    parser.add_argument("output", type=Path, help="ZIP path in a private staging directory")
+    args = parser.parse_args()
+    os.umask(0o077)
+    pack(args.checkout.resolve(), args.remote, args.output.resolve())
