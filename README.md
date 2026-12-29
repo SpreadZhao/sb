@@ -2,6 +2,10 @@
 
 A local CommonMark note reader and JSON Lines query tool.
 
+## Android reader
+
+[Second Brain for Android](android/README.md) opens an existing checkout through the system folder picker. Kotlin calls the shared Rust parser through JNI and Jetpack Compose renders notes offline, with properties above the text, native inline and display math, and pinch-to-zoom previews for local images. [Git-annex attachments](android/README.md#git-annex-attachments) can be imported over USB or downloaded by the optional WebDAV build. Trusted local checkouts can opt into [native shell queries](android/README.md#shell-queries) with bundled Bash, jq and `sb read`. Interactive HTML returned by a query can run in an embedded WebView within the note. Build the arm64 APK with `nix develop .#android -c android/build-apk` and a local Android SDK and NDK.
+
 ## Installation and Quick Start
 
 With Nix flakes enabled, open a note repository directly:
@@ -37,6 +41,8 @@ Every request reads directly from disk so edits appear on page refresh:
 - **Outline**: When a note contains headings, a collapsible `Outline` sidebar on the right lists `h1`–`h6` as a collapsible heading tree in document order, reusing authored IDs or assigning deterministic IDs for native anchor navigation.
 - **Link Previews**: Hovering over an internal `.md` link or outline entry for 300 ms (or focusing it with `Tab`) opens a popover preview—showing the target section for heading links, the target block for manual anchors, or the opening blocks of a linked note. Press `ArrowDown` to move focus into the popover and `Escape` to dismiss. Cross-note previews render static content without executing `sb-query` scripts.
 - **Search**: Click `Search` in the toolbar or press `Ctrl+K` (`⌘K` on macOS) to search in one list—following the same `.sb/ignore` and Git ignore rules as file navigation—ranked by file name or path, then YAML frontmatter values (including nested values and list items), then Markdown body text. Each file appears once. Select a property or body match to open the note at the matching field or block.
+  - The browser waits 50 ms after typing. Each search request checks visible files and ignore rules. The server reuses unchanged Markdown and reads changed notes in parallel.
+  - The desktop reader and Android local search share [the Rust index](crates/search/src/index.rs). Each reader caches up to 48 MiB of Markdown in memory, reads larger or uncached notes on demand and releases the index after 60 seconds without a search. The index stays in memory and leaves no files in your checkout.
 - **Backlinks**: When other notes link to the current note via Markdown links, a `Backlinks` section is rendered below the article body.
 - **Stylesheets**: Pages load built-in styles in `@layer sb-defaults`, followed by any `*.css` files directly under `<repository>/.sb/css/` in lexical order, followed by `--css <file>` arguments in command-line order:
 
