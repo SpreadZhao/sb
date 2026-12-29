@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Exercise the debug reader over USB against a short-lived HTTPS fixture."""
+import base64
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import threading
+
+
+def path(content):
+    return f"/annex/SHA256E-s{len(content)}--{hashlib.sha256(content).hexdigest()}.txt"
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Basic " + base64.b64encode(b"reader:fixture").decode():
+            return self.send_error(401)
+        if self.path == path(b"redirect"):
+            self.send_response(302)
+            self.send_header("Location", path(b"download"))
+            self.end_headers()
+            return
+        if self.path == path(b"404"):
+            return self.send_error(404)
+        body = {path(b"download"): b"download", path(b"bad!"): b"oops"}.get(self.path)
+        if body is None:
+            return self.send_error(500)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def run(directory):
+    key, cert = directory / "key", directory / "certificate"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost"], check=True, stderr=subprocess.PIPE)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    der = ssl.PEM_cert_to_DER_cert(cert.read_text())
+    with HTTPServer(("127.0.0.1", 38474), Fixture) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        subprocess.run(["adb", "reverse", "--no-rebind", "tcp:38474", "tcp:38474"], check=True)
+        try:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            result = subprocess.check_output([
+                "adb", "shell", "am", "instrument", "-w", "-e", "annex", "true",
+                "-e", "certificate", base64.b64encode(der).decode(),
+                "me.spreadzhao.sb.debug.test/me.spreadzhao.sb.QuerySmokeTest",
+            ], text=True, timeout=90)
+            print(result)
+            if "INSTRUMENTATION_RESULT: status=ok" not in result:
+                raise SystemExit(1)
+        finally:
+            subprocess.run(["adb", "reverse", "--remove", "tcp:38474"], check=True)
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        run(Path(directory))
