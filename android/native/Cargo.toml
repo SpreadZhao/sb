@@ -1,0 +1,37 @@
+[package]
+name = "sb-android"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "sb"
+path = "src/read.rs"
+
+[dependencies]
+sb-vault = { path = "../../crates/vault" }
+sb-search = { path = "../../crates/search" }
+sb-markdown = { path = "../../crates/markdown" }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html", "serde"] }
+ignore = "0.4.35"
+jni = { version = "0.21", default-features = false }
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+serde = { version = "1", features = ["derive"] }
+url = "2"
+walkdir = "2"
+scraper = { version = "0.29", default-features = false }
+ego-tree = "0.11"
+maud = "0.27"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "process", "rt", "time"] }
+nix = { version = "0.31", default-features = false, features = ["signal"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "symbols"

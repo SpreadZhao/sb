@@ -2,3 +2,11 @@
 .naw/
 
 /target/
+
+/android/native/target/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/app/build/
+/android/.idea/
+/android/build/

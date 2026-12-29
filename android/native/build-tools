@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Cross-compile the query utilities. APK installation places the executables
+# in the read-only native library directory, separately from user documents.
+set -Eeuo pipefail
+out=$1
+assets=$2
+mkdir -p "$out" "$assets/licenses" "$CARGO_TARGET_DIR/tools"
+export CC=$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+llvm=$(dirname "$CC")
+export AR=$llvm/llvm-ar RANLIB=$llvm/llvm-ranlib STRIP=$llvm/llvm-strip NM=$llvm/llvm-nm
+export CFLAGS="-Os -fPIE -ffunction-sections -fdata-sections -Wno-deprecated-non-prototype -Wno-implicit-function-declaration -Wno-int-conversion"
+export LDFLAGS="-pie -Wl,-z,max-page-size=16384,--gc-sections"
+checksum() {
+    if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+key=$( { cat "$0"; "$CC" --version; } | checksum | cut -d' ' -f1)
+cd "$CARGO_TARGET_DIR/tools"
+work=$PWD/$key
+source_archive() {
+    local url=$1 expected=$2 file
+    file=${url##*/}
+    if [[ ! -f $file ]]; then
+        curl --fail --location --retry 3 "$url" -o "$file.part"
+        mv "$file.part" "$file"
+    fi
+    echo "$expected  $file" | checksum -c -
+    tar -xzf "$file" -C "$work"
+}
+build_utilities() {
+    mkdir -p "$work"
+    source_archive https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz \
+        0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
+    source_archive https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz \
+        71b8d6e8f5fe81f6c6d0d110e3892251f6ce76ed095abd315e26e6e1193af3af
+    source_archive https://github.com/kkos/oniguruma/releases/download/v6.9.10/onig-6.9.10.tar.gz \
+        2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05
+    cd "$work"
+    prefix=$work/prefix
+    export LC_ALL=C
+    (
+        cd bash-5.3
+        bash_cv_wexitstatus_offset=8 bash_cv_dev_fd=standard bash_cv_getcwd_malloc=yes bash_cv_func_sigsetjmp=present \
+        bash_cv_func_strcoll_broken=no bash_cv_func_ctype_nonascii=yes \
+        bash_cv_func_snprintf=yes bash_cv_func_vsnprintf=yes ac_cv_func_mkfifo=yes \
+        ./configure --host=aarch64-linux-android --build="$(sh support/config.guess)" \
+            --without-bash-malloc --disable-readline --disable-history --disable-nls \
+            --disable-progcomp --enable-job-control --disable-net-redirections \
+            --disable-bang-history --disable-restricted --disable-help-builtin \
+            --disable-debugger --enable-process-substitution --enable-multibyte
+        make -j8 CC_FOR_BUILD='cc -std=gnu17' bash
+    )
+    (
+        cd onig-6.9.10
+        ./configure --host=aarch64-linux-android --disable-shared --enable-static --prefix="$prefix"
+        make -C src -j8 install
+    )
+    (
+        cd jq-1.8.2
+        CFLAGS="$CFLAGS -I$prefix/include" LDFLAGS="$LDFLAGS -L$prefix/lib" \
+            ./configure --host=aarch64-linux-android --disable-shared --enable-static \
+                --disable-docs --disable-maintainer-mode --disable-dependency-tracking --with-oniguruma="$prefix"
+        make -j8
+    )
+    touch "$work/built"
+}
+if [[ ! -f $work/built ]]; then
+    echo "Building Android Bash and jq"
+    # Keep errexit active in the build function and show failures in Gradle.
+    trap 'tail -40 "$CARGO_TARGET_DIR/tools/build.log"' ERR
+    build_utilities >build.log 2>&1
+    trap - ERR
+fi
+"$STRIP" -o "$out/libbash.so" "$work/bash-5.3/bash"
+"$STRIP" -o "$out/libjq.so" "$work/jq-1.8.2/jq"
+for name in bash-5.3 jq-1.8.2 onig-6.9.10; do
+    cp "$work/$name/COPYING" "$assets/licenses/$name.txt"
+done

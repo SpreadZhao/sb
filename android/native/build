@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
+ndk=${ANDROID_NDK_HOME:-$sdk/ndk/27.0.12077973}
+host=linux-x86_64
+if [[ $(uname) == Darwin ]]; then host=darwin-x86_64; fi
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android30-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+export CARGO_TARGET_DIR="$PWD/native/target"
+flags=()
+# Nix provides the matching Rust library sources instead of rustup target add.
+if [[ -n ${SB_RUST_LIB_SRC:-} ]]; then
+    export __CARGO_TESTS_ONLY_SRC_ROOT="$SB_RUST_LIB_SRC" RUSTC_BOOTSTRAP=1
+    flags+=("-Zbuild-std=std,panic_abort")
+fi
+cargo build --manifest-path native/Cargo.toml --locked --release --target aarch64-linux-android "${flags[@]}"
+install -Dm644 "$CARGO_TARGET_DIR/aarch64-linux-android/release/libsb_android.so" "$1/arm64-v8a/libsb_android.so"
+install -Dm755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/sb" "$1/arm64-v8a/libsb.so"
+bash native/build-tools "$(cd "$1/arm64-v8a" && pwd)" "$2"
