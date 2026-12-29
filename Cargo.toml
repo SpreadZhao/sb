@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/markdown", "crates/vault"]
-default-members = ["."]
+members = ["crates/markdown", "crates/search", "crates/vault"]
+default-members = [".", "crates/search"]
 exclude = ["android/native"]
 
 [package]
@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 sb-vault = { path = "crates/vault" }
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case"] }
+sb-search = { path = "crates/search" }
 sb-markdown = { path = "crates/markdown" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
@@ -30,7 +30,7 @@ scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 url = "2"

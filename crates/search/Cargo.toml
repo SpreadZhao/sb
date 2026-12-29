@@ -1,0 +1,14 @@
+[package]
+name = "sb-search"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+sb-vault = { path = "../vault" }
+walkdir = "2"
+sb-markdown = { path = "../markdown" }
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case"] }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+serde_json = { version = "1", features = ["preserve_order"] }

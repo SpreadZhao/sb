@@ -121,7 +121,7 @@ function createSearch() {
       } catch {
         if (!controller.signal.aborted) status.textContent = 'Search failed';
       }
-    }, 150);
+    }, 50);
   }
   input.addEventListener('input', event => { if (!event.isComposing) update(); else cancel(); });
   input.addEventListener('compositionend', update);

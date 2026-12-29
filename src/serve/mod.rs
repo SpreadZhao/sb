@@ -65,6 +65,7 @@ pub struct Reader {
     pub root: PathBuf,
     pub extra_styles: Vec<PathBuf>,
     reclaim: Arc<Reclaimer>,
+    search: Arc<tokio::sync::Mutex<search::Cache>>,
 }
 
 impl Reader {
@@ -73,6 +74,7 @@ impl Reader {
             root,
             extra_styles,
             reclaim: Arc::new(Reclaimer::default()),
+            search: Arc::default(),
         }
     }
 

@@ -1143,6 +1143,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-search"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "sb-markdown",
+ "sb-vault",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "walkdir",
+]
+
+[[package]]
 name = "sb-vault"
 version = "0.1.0"
 dependencies = [
@@ -1183,8 +1196,8 @@ dependencies = [
  "nix",
  "open",
  "pulldown-cmark",
- "regex",
  "sb-markdown",
+ "sb-search",
  "sb-vault",
  "scraper",
  "serde",
