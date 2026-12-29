@@ -10,9 +10,7 @@ use std::sync::LazyLock;
 use url::Url;
 use walkdir::WalkDir;
 
-use crate::{
-    content_file, content_path, is_note, markdown::block_text, note_url, read_file_reused,
-};
+use crate::{content_file, content_path, is_note, note_url, read_file_reused};
 
 pub const FIELDS: &[&str] = &[
     "path",
@@ -30,26 +28,7 @@ static TODO: LazyLock<Selector> = LazyLock::new(|| Selector::parse("span[data-to
 
 type Located<'a> = (Event<'a>, Range<usize>);
 
-/// Consume the file's YAML header, leaving the first body event in the iterator.
-pub fn take_frontmatter<'a>(
-    source: &str,
-    events: &mut std::iter::Peekable<impl Iterator<Item = Located<'a>>>,
-) -> Option<(String, Range<usize>)> {
-    let (Event::Start(Tag::MetadataBlock(kind)), range) = events.peek()? else {
-        return None;
-    };
-    if !source[..range.start]
-        .trim_start_matches('\u{feff}')
-        .is_empty()
-    {
-        return None;
-    }
-    let end = TagEnd::MetadataBlock(*kind);
-    let range = range.clone();
-    events.next();
-    let yaml = block_text(&mut events.map(|(event, _)| event), end);
-    Some((yaml, range))
-}
+pub use sb_markdown::take_frontmatter;
 
 pub struct Document<'a> {
     source: &'a str,

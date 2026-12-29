@@ -8,7 +8,7 @@ rustPlatform.buildRustPackage {
   inherit (manifest.package) version;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./build.rs ./src ./tests ./tools ];
+    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./build.rs ./crates/markdown ./crates/vault ./src ./tests ./tools ];
   };
   cargoLock.lockFile = ./Cargo.lock;
   nativeBuildInputs = [ nodejs makeWrapper ];

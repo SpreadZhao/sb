@@ -1,14 +1,6 @@
-use linkify::{LinkFinder, LinkKind};
 use maud::{Markup, Render, html};
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
-use std::sync::LazyLock;
 use url::Url;
-
-static FINDER: LazyLock<LinkFinder> = LazyLock::new(|| {
-    let mut finder = LinkFinder::new();
-    finder.kinds(&[LinkKind::Url]);
-    finder
-});
 
 /// Return markup only when there is a web address to link.
 pub(crate) fn web_links(text: &str) -> Option<Markup> {
@@ -17,23 +9,14 @@ pub(crate) fn web_links(text: &str) -> Option<Markup> {
     }
     let mut out = String::new();
     let mut end = 0;
-    let mut offset = 0;
-    // Fullwidth CJK punctuation and closing brackets that terminate a bare URL in prose.
-    const PUNCTUATION: &[char] = &[
-        '\u{ff0c}', '\u{3002}', '\u{ff1b}', '\u{ff01}', '\u{ff1f}', '\u{3001}', '\u{ff09}',
-        '\u{3011}', '\u{300b}', '\u{300d}', '\u{300f}',
-    ];
-    for part in text.split_inclusive(PUNCTUATION) {
-        for link in FINDER.links(part.trim_end_matches(PUNCTUATION)) {
-            let address = link.as_str();
-            if !Url::parse(address).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
-                continue;
-            }
-            text[end..offset + link.start()].render_to(&mut out);
-            html! { a href=(address) { (address) } }.render_to(&mut out);
-            end = offset + link.end();
+    for range in sb_markdown::url_ranges(text) {
+        let address = &text[range.clone()];
+        if !Url::parse(address).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
+            continue;
         }
-        offset += part.len();
+        text[end..range.start].render_to(&mut out);
+        html! { a href=(address) { (address) } }.render_to(&mut out);
+        end = range.end;
     }
     if end == 0 {
         return None;

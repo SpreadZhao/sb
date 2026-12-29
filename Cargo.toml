@@ -1,3 +1,8 @@
+[workspace]
+members = ["crates/markdown", "crates/vault"]
+default-members = ["."]
+exclude = ["android/native"]
+
 [package]
 name = "secondbrain"
 version = "0.1.0"
@@ -10,6 +15,9 @@ name = "sb"
 path = "src/main.rs"
 
 [dependencies]
+sb-vault = { path = "crates/vault" }
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case"] }
+sb-markdown = { path = "crates/markdown" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
 maud = "0.27"
@@ -17,9 +25,7 @@ math-core = "0.9"
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 mime_guess = "2"
 open = "5"
-percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html", "serde"] }
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case"] }
 scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
@@ -29,8 +35,6 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 url = "2"
 walkdir = "2"
-linkify = "0.11"
-ignore = "0.4.35"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["signal"] }

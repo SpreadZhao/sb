@@ -2,33 +2,10 @@
 use crate::links;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use math_core::{LatexToMathML, MathDisplay};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd, html};
 
-/// Parse a note with the same Markdown extensions as the reader.
-pub fn events(source: &str) -> Parser<'_> {
-    Parser::new_ext(
-        source,
-        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-            | Options::ENABLE_TABLES
-            | Options::ENABLE_MATH
-            | Options::ENABLE_GFM
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_FOOTNOTES,
-    )
-}
-
-pub(crate) fn block_text<'a>(events: &mut impl Iterator<Item = Event<'a>>, end: TagEnd) -> String {
-    let mut text = String::new();
-    for event in events {
-        match event {
-            Event::End(tag) if tag == end => break,
-            Event::Text(part) => text.push_str(&part),
-            _ => {}
-        }
-    }
-    text
-}
+use sb_markdown::block_text;
+pub use sb_markdown::events;
 
 fn mermaid(source: &str) -> String {
     match mermaid_rs_renderer::render(source) {

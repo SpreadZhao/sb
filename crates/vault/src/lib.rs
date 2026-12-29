@@ -16,7 +16,7 @@ const IGNORE_FILE: &str = ".sb/ignore";
 /// Maximum buffer capacity retained across files during sequential repository scans.
 pub const SCAN_BUFFER_RETAIN: usize = 256 * 1024;
 
-pub(crate) static SITE: LazyLock<Url> = LazyLock::new(|| Url::parse("http://sb.invalid/").unwrap());
+pub static SITE: LazyLock<Url> = LazyLock::new(|| Url::parse("http://sb.invalid/").unwrap());
 
 pub fn is_note(path: &Path) -> bool {
     path.extension()

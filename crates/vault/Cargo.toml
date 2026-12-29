@@ -1,0 +1,10 @@
+[package]
+name = "sb-vault"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ignore = "0.4.35"
+percent-encoding = "2"
+url = "2"

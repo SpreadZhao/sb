@@ -3,7 +3,7 @@ pub mod backlinks;
 pub mod document;
 pub mod links;
 pub mod markdown;
-pub mod vault;
+pub use sb_vault as vault;
 
 pub use backlinks::Backlinks;
 pub use markdown::{events, render, render_events};

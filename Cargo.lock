@@ -1135,6 +1135,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-markdown"
+version = "0.1.0"
+dependencies = [
+ "linkify",
+ "pulldown-cmark",
+]
+
+[[package]]
+name = "sb-vault"
+version = "0.1.0"
+dependencies = [
+ "ignore",
+ "percent-encoding",
+ "url",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1159,17 +1176,16 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64",
- "ignore",
- "linkify",
  "math-core",
  "maud",
  "mermaid-rs-renderer",
  "mime_guess",
  "nix",
  "open",
- "percent-encoding",
  "pulldown-cmark",
  "regex",
+ "sb-markdown",
+ "sb-vault",
  "scraper",
  "serde",
  "serde-saphyr",
